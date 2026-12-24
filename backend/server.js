@@ -42,6 +42,8 @@ app.use('/api/reviews', require('./routes/reviewRoutes'));
 app.use('/api/ml', require('./routes/mlRoutes'));
 app.use('/api/safety', require('./routes/foodSafetyRoutes'));
 app.use('/api/v1', require('./routes/foodSafetyRoutes'));
+app.use('/api/products', require('./routes/productRoutes'));
+app.use('/api/user', require('./routes/userReportRoutes'));
 
 const PORT = process.env.PORT || 5000;
 

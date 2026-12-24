@@ -1,19 +1,42 @@
-# --- Node ---
+# --- Node.js ---
 node_modules/
 npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
 
-# --- Python ---
+# --- Python & Virtual Environments ---
 venv/
+.venv/
+.venv*/
+*/venv/
+*/.venv/
 __pycache__/
-*.pyc
-*.pyo
+*.py[cod]
+*$py.class
+*.pyd
+.pytest_cache/
+
+# --- Large ML Model Weights & Artifacts ---
+*.pt
+*.pth
+*.onnx
+*.pkl
+!artifacts/pretrained_models.pkl
 
 # --- Environment secrets (never commit these) ---
 .env
 .env.*
+.env.local
+backend/.env
+backend/.env.*
 !.env.example
+
+# --- Temporary & Scratch Test Scripts ---
+scratch_test.js
+test_backend_ml.js
 
 # --- Editor / OS ---
 .vscode/
+.idea/
 .DS_Store
 Thumbs.db

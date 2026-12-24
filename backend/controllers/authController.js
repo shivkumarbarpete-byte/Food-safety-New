@@ -11,11 +11,11 @@ const generateToken = (userId) => {
 // @route  POST /api/auth/signup
 exports.signup = async (req, res) => {
   try {
-    const { username, email, password } = req.body;
+    const { username, email, password, allergens, dietaryPreferences, customBlockedIngredients } = req.body;
 
     // Basic validation
     if (!username || !email || !password) {
-      return res.status(400).json({ message: 'Please fill all fields' });
+      return res.status(400).json({ message: 'Please fill all required fields (username, email, password)' });
     }
 
     // Check if user already exists
@@ -28,11 +28,14 @@ exports.signup = async (req, res) => {
     const salt = await bcrypt.genSalt(10);
     const hashedPassword = await bcrypt.hash(password, salt);
 
-    // Create user
+    // Create user with optional allergy / dietary setup
     const user = await User.create({
       username,
       email,
-      password: hashedPassword
+      password: hashedPassword,
+      allergens: Array.isArray(allergens) ? allergens : [],
+      dietaryPreferences: Array.isArray(dietaryPreferences) ? dietaryPreferences : [],
+      customBlockedIngredients: Array.isArray(customBlockedIngredients) ? customBlockedIngredients : [],
     });
 
     // Generate token
@@ -44,11 +47,14 @@ exports.signup = async (req, res) => {
       user: {
         id: user._id,
         username: user.username,
-        email: user.email
+        email: user.email,
+        allergens: user.allergens,
+        dietaryPreferences: user.dietaryPreferences,
+        customBlockedIngredients: user.customBlockedIngredients,
       }
     });
   } catch (error) {
-    console.error(error);
+    console.error('Signup error:', error);
     res.status(500).json({ message: 'Server error', error: error.message });
   }
 };
@@ -84,11 +90,59 @@ exports.login = async (req, res) => {
       user: {
         id: user._id,
         username: user.username,
-        email: user.email
+        email: user.email,
+        allergens: user.allergens,
+        dietaryPreferences: user.dietaryPreferences,
+        customBlockedIngredients: user.customBlockedIngredients,
       }
     });
   } catch (error) {
-    console.error(error);
+    console.error('Login error:', error);
     res.status(500).json({ message: 'Server error', error: error.message });
+  }
+};
+
+// @desc   Get current user profile (including allergens & dietary preferences)
+// @route  GET /api/auth/profile
+exports.getProfile = async (req, res) => {
+  try {
+    const user = await User.findById(req.userId).select('-password');
+    if (!user) {
+      return res.status(404).json({ message: 'User not found' });
+    }
+    res.status(200).json({ success: true, user });
+  } catch (error) {
+    res.status(500).json({ message: 'Server error', error: error.message });
+  }
+};
+
+// @desc   Update user allergens and dietary preferences
+// @route  PUT /api/auth/preferences
+exports.updatePreferences = async (req, res) => {
+  try {
+    const { allergens, dietaryPreferences, customBlockedIngredients } = req.body;
+
+    const updates = {};
+    if (allergens !== undefined) updates.allergens = allergens;
+    if (dietaryPreferences !== undefined) updates.dietaryPreferences = dietaryPreferences;
+    if (customBlockedIngredients !== undefined) updates.customBlockedIngredients = customBlockedIngredients;
+
+    const user = await User.findByIdAndUpdate(
+      req.userId,
+      { $set: updates },
+      { new: true, runValidators: true }
+    ).select('-password');
+
+    if (!user) {
+      return res.status(404).json({ message: 'User not found' });
+    }
+
+    res.status(200).json({
+      success: true,
+      message: 'Preferences updated successfully',
+      user,
+    });
+  } catch (error) {
+    res.status(500).json({ message: 'Failed to update preferences', error: error.message });
   }
 };

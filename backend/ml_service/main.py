@@ -29,6 +29,8 @@ from detector import FoodFreshnessDetector
 from knn import predict_knn, predict_knn_batch
 from label_auditor import FoodLabelAuditor
 from models import run_linear_regression, run_logistic
+from spoilage_detector import SpoilageDetector
+from fssai_compliance import check_fssai_compliance, validate_fssai_license
 
 app = FastAPI(
     title="Food Safety ML & Vision Service",
@@ -49,6 +51,11 @@ app.add_middleware(
 custom_weights = Path(__file__).resolve().parent / "artifacts" / "best.pt"
 freshness_detector = FoodFreshnessDetector(
     model_path=custom_weights,
+    fallback_model="yolov8n.pt",
+    conf_threshold=0.30,
+)
+spoilage_detector = SpoilageDetector(
+    model_path=Path(__file__).resolve().parent / "artifacts" / "spoilage_best.pt",
     fallback_model="yolov8n.pt",
     conf_threshold=0.30,
 )
@@ -235,3 +242,65 @@ async def audit_label_endpoint(file: UploadFile = File(...)):
         return JSONResponse(content=audit_result, status_code=200)
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Label audit engine error: {str(e)}")
+
+
+@app.post("/detect-spoilage")
+async def detect_spoilage_endpoint(file: UploadFile = File(...)):
+    """
+    AI-Powered Food Spoilage & Freshness Analysis Endpoint.
+    Accepts an uploaded image of a fruit, vegetable, or packaged item.
+    Returns:
+      - Freshness Status ('Fresh', 'Moderate', 'Spoiled/Rotted')
+      - Confidence Score (%) and percentage
+      - Visual advice & storage recommendations
+      - Annotated visualization
+    """
+    allowed_types = ["image/jpeg", "image/png", "image/webp"]
+    if file.content_type and file.content_type not in allowed_types:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Unsupported file type '{file.content_type}'. Please upload JPEG, PNG, or WebP.",
+        )
+    try:
+        image_bytes = await file.read()
+        report = spoilage_detector.analyze_spoilage(
+            image_bytes=image_bytes,
+            render_annotated=True,
+            imgsz=640,
+        )
+        return JSONResponse(content=report, status_code=200)
+    except ValueError as ve:
+        raise HTTPException(status_code=400, detail=str(ve))
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Spoilage detection failed: {str(e)}")
+
+
+class ComplianceVerifyRequest(BaseModel):
+    product_name: str = "Packaged Food Item"
+    category: str = "general"
+    ingredients: list[str] = []
+    additives: list[dict[str, Any]] = []
+    pesticide_residues: list[dict[str, Any]] = []
+    fssai_license_number: str | None = None
+
+
+@app.post("/api/compliance/verify")
+@app.post("/compliance/verify")
+def verify_compliance_endpoint(req: ComplianceVerifyRequest):
+    """
+    FSSAI Standards & Food Safety Compliance Engine.
+    Cross-checks product ingredients, additive amounts (ppm), pesticide residue MRLs,
+    and 14-digit FSSAI licenses against statutory Indian standards.
+    """
+    try:
+        report = check_fssai_compliance(
+            product_name=req.product_name,
+            category=req.category,
+            ingredients=req.ingredients,
+            additives=req.additives,
+            pesticide_residues=req.pesticide_residues,
+            fssai_license_number=req.fssai_license_number,
+        )
+        return JSONResponse(status_code=200, content=report)
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Compliance check failed: {str(e)}")
