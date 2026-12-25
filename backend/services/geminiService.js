@@ -1,8 +1,9 @@
 /**
  * geminiService.js
  * ----------------
- * Google Gemini Vision API Integration for Food Label Parsing.
- * Uses the official @google/genai SDK with model gemini-2.5-flash.
+ * Google Gemini Vision API Integration for Food Label Extraction ONLY.
+ * Uses @google/genai SDK with gemini-2.5-flash at temperature 0.
+ * Does NOT decide safety_risk_level or verdict; auditEngine.js computes all scores.
  */
 
 const { GoogleGenAI } = require('@google/genai');
@@ -18,8 +19,6 @@ if (apiKey) {
 
 /**
  * Strips markdown code blocks (e.g. ```json ... ```) from Gemini responses.
- * @param {string} rawText
- * @returns {string}
  */
 function cleanJsonString(rawText) {
   if (!rawText) return '{}';
@@ -33,11 +32,12 @@ function cleanJsonString(rawText) {
 }
 
 /**
- * Parses a packaged food label image using Gemini Vision (gemini-2.5-flash).
+ * Extracts ONLY visible text fields from a food product/label image using Gemini Vision.
+ * Never guesses ingredients from the product name.
  *
- * @param {Buffer} imageBuffer - Raw image buffer
- * @param {string} mimeType - e.g. 'image/jpeg', 'image/png', 'image/webp'
- * @returns {Promise<Object>} Structured food label data
+ * @param {Buffer} imageBuffer
+ * @param {string} mimeType
+ * @returns {Promise<Object>} Extracted label fields
  */
 async function parseFoodLabel(imageBuffer, mimeType = 'image/jpeg') {
   if (!apiKey || !ai) {
@@ -48,34 +48,42 @@ async function parseFoodLabel(imageBuffer, mimeType = 'image/jpeg') {
     throw new Error('Empty or invalid image buffer provided to parseFoodLabel.');
   }
 
-  const prompt = `You are a Senior Food Safety & Regulatory Compliance Auditor.
-Analyze this packaged food label / nutrition information photo carefully.
-Extract and return a strict JSON object with this EXACT structure:
+  const prompt = `You are a strict OCR and structured data extractor for food packaging images.
+Extract ONLY text that is visibly printed in this image.
+CRITICAL RULES:
+1. NEVER guess, infer, or hallucinate ingredients, expiry dates, allergens, or nutrition from the product name or brand.
+2. If the ingredients list is NOT visibly printed in the image, return "ingredients": [].
+3. If a barcode (EAN-13 / EAN-8 / UPC) is visible in the image, extract its digits into "barcode_number".
+4. Do NOT assign any risk level or safety verdict.
+5. Return ONLY raw valid JSON with this EXACT structure (no markdown ticks, no explanation):
 
 {
-  "product_name": "string or null if not detected",
-  "manufacturing_date": "DD/MM/YYYY or null if not detected",
-  "expiry_date": "DD/MM/YYYY or null if not detected",
-  "ingredients": ["list of strings of each ingredient"],
-  "flagged_additives": ["list of flagged INS/E numbers like E102, E211, INS 621, BHA, TBHQ with short risk note"],
-  "allergens": ["list of detected allergens such as Gluten, Peanuts, Dairy, Soy, Egg, Fish, Tree Nuts"],
-  "safety_risk_level": "Low | Moderate | High"
-}
-
-Rules:
-1. Return ONLY the raw valid JSON string. Do not include markdown ticks, conversational text, or explanation.
-2. If dates appear in formats like 'MM/YY' or 'Best before 6 months from packaging', convert to the most accurate DD/MM/YYYY or approximate date.
-3. If an ingredient or additive is not found, return empty array [].
-4. Set safety_risk_level to:
-   - "High" if expired, contains toxic preservatives (e.g., Sodium Benzoate with Ascorbic acid, BHA/TBHQ over limits, synthetic azo dyes), or multiple high-risk additives.
-   - "Moderate" if near expiry, contains artificial sweeteners, MSG, or high saturated fat/sugar.
-   - "Low" if standard, compliant ingredients and valid shelf life.`;
+  "product_name": "string or null",
+  "brand": "string or null",
+  "barcode_number": "string of digits or null",
+  "manufacturing_date": "DD/MM/YYYY or null",
+  "expiry_date": "DD/MM/YYYY or null",
+  "ingredients": ["exact ingredient strings visibly printed, or [] if not visible"],
+  "additives": ["INS/E-numbers visibly printed, or []"],
+  "allergens": ["allergen declarations visibly printed, or []"],
+  "fssai_license_number": "14-digit FSSAI number if visible, or null",
+  "nutrition": {
+    "kcal": null,
+    "sugar_g": null,
+    "sodium_mg": null,
+    "saturated_fat_g": null,
+    "trans_fat_g": null
+  }
+}`;
 
   try {
     const base64Data = imageBuffer.toString('base64');
 
     const response = await ai.models.generateContent({
       model: 'gemini-2.5-flash',
+      config: {
+        temperature: 0,
+      },
       contents: [
         {
           role: 'user',
@@ -95,17 +103,25 @@ Rules:
     const responseText = response.text;
     const jsonStr = cleanJsonString(responseText);
     const parsedData = JSON.parse(jsonStr);
+    const nut = parsedData.nutrition && typeof parsedData.nutrition === 'object' ? parsedData.nutrition : {};
 
     return {
       product_name: parsedData.product_name || null,
+      brand: parsedData.brand || null,
+      barcode_number: parsedData.barcode_number ? String(parsedData.barcode_number).replace(/\D/g, '') || null : null,
       manufacturing_date: parsedData.manufacturing_date || null,
       expiry_date: parsedData.expiry_date || null,
       ingredients: Array.isArray(parsedData.ingredients) ? parsedData.ingredients : [],
-      flagged_additives: Array.isArray(parsedData.flagged_additives) ? parsedData.flagged_additives : [],
+      additives: Array.isArray(parsedData.additives) ? parsedData.additives : [],
       allergens: Array.isArray(parsedData.allergens) ? parsedData.allergens : [],
-      safety_risk_level: ['Low', 'Moderate', 'High'].includes(parsedData.safety_risk_level)
-        ? parsedData.safety_risk_level
-        : 'Low',
+      fssai_license_number: parsedData.fssai_license_number ? String(parsedData.fssai_license_number).replace(/\D/g, '') || null : null,
+      nutrition: {
+        kcal: nut.kcal !== undefined && nut.kcal !== null ? Number(nut.kcal) : null,
+        sugar_g: nut.sugar_g !== undefined && nut.sugar_g !== null ? Number(nut.sugar_g) : null,
+        sodium_mg: nut.sodium_mg !== undefined && nut.sodium_mg !== null ? Number(nut.sodium_mg) : null,
+        saturated_fat_g: nut.saturated_fat_g !== undefined && nut.saturated_fat_g !== null ? Number(nut.saturated_fat_g) : null,
+        trans_fat_g: nut.trans_fat_g !== undefined && nut.trans_fat_g !== null ? Number(nut.trans_fat_g) : null,
+      },
     };
   } catch (err) {
     console.error('Gemini Vision API error:', err);

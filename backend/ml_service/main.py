@@ -27,7 +27,6 @@ from analysis import run_eda, run_histograms
 from custom_trainer import predict_custom_model, train_custom_model
 from detector import FoodFreshnessDetector
 from knn import predict_knn, predict_knn_batch
-from label_auditor import FoodLabelAuditor
 from models import run_linear_regression, run_logistic
 from spoilage_detector import SpoilageDetector
 from fssai_compliance import check_fssai_compliance
@@ -59,7 +58,6 @@ spoilage_detector = SpoilageDetector(
     fallback_model="yolov8n.pt",
     conf_threshold=0.30,
 )
-label_auditor = FoodLabelAuditor()
 
 
 class CategoryRequest(BaseModel):
@@ -222,27 +220,6 @@ async def detect_frame_endpoint(frame: UploadFile = File(...)):
         return JSONResponse(content=analysis)
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Frame processing failure: {str(e)}")
-
-
-@app.post("/api/v1/audit-label")
-@app.post("/audit-label")
-async def audit_label_endpoint(file: UploadFile = File(...)):
-    """
-    Smart Food Label & Regulatory Safety Auditor.
-    Accepts food label photo (JPEG, PNG, WEBP).
-    Returns:
-      - Parsed Manufacturing (MFG) & Expiry (EXP) dates
-      - Shelf-life calculation (days remaining / expired / near expiry)
-      - Detected Harmful/Restricted Additives (INS / E-numbers)
-      - Detected Allergen declarations
-      - Dynamic Regulatory Safety Index (0-100) & Actionable Verdict
-    """
-    image_bytes = await _read_validated_image(file)
-    try:
-        audit_result = label_auditor.audit_label(image_bytes)
-        return JSONResponse(content=audit_result, status_code=200)
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Label audit engine error: {str(e)}")
 
 
 @app.post("/detect-spoilage")

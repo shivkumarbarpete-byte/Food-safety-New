@@ -1,128 +1,123 @@
 /**
  * labelAuditorClient.js
  * ---------------------
- * Client-side handler for Smart Food Label & Regulatory Safety Auditor.
- * Integrates Gemini Vision API via backend /api/v1/audit-label:
- *   - Auto-extracts product name, manufacturing date, expiry date, ingredients, additives, allergens.
- *   - Automatically maps and auto-fills the product form fields (#p_name, #p_exp, #p_ing).
- *   - Renders dynamic Safety Risk badges and compliance scorecard.
+ * Unified client-side handler for the Smart Food Label & Regulatory Safety Auditor.
+ * Renders results from ALL paths (Label Upload, Camera Barcode, Barcode Image,
+ * Manual EAN-13, Manual Form, and Consumer Questionnaire) into the shared dashboard.
  */
 
 (function () {
-  const getBackendUrl = () => {
-    return window.API_BASE || 'http://localhost:5000';
+  const getBackendUrl = () => window.API_BASE || 'http://localhost:5000';
+
+  const dropZone = document.getElementById('labelDropZone');
+  const fileInput = document.getElementById('labelImage');
+  const imgPreviewContainer = document.getElementById('imagePreview');
+  const imgElement = document.getElementById('labelImgElement');
+  const loadingIndicator = document.getElementById('labelAuditLoading');
+  const placeholderBox = document.getElementById('labelAuditPlaceholder');
+  const dashboard = document.getElementById('labelAuditDashboard');
+  const statusBadge = document.getElementById('labelAuditorStatusBadge');
+
+  const verdictBanner = document.getElementById('auditVerdictBanner');
+  const verdictText = document.getElementById('auditVerdictText');
+  const expiryTag = document.getElementById('auditExpiryTag');
+  const scoreValue = document.getElementById('auditScoreValue');
+  const mfgDateEl = document.getElementById('auditMfgDate');
+  const expDateEl = document.getElementById('auditExpDate');
+  const shelfLifeEl = document.getElementById('auditShelfLife');
+  const additivesContainer = document.getElementById('auditAdditivesBadges');
+  const allergensContainer = document.getElementById('auditAllergensBadges');
+  const flagsList = document.getElementById('auditFlagsList');
+
+  const stopActiveCamera = () => {
+    if (typeof window.stopCameraScan === 'function') {
+      window.stopCameraScan();
+    }
   };
 
-  // DOM Elements
-  const dropZone = document.getElementById("labelDropZone");
-  const fileInput = document.getElementById("labelImage");
-  const imgPreviewContainer = document.getElementById("imagePreview");
-  const imgElement = document.getElementById("labelImgElement");
-  const loadingIndicator = document.getElementById("labelAuditLoading");
-  const placeholderBox = document.getElementById("labelAuditPlaceholder");
-  const dashboard = document.getElementById("labelAuditDashboard");
-  const statusBadge = document.getElementById("labelAuditorStatusBadge");
-
-  // Dashboard fields
-  const verdictBanner = document.getElementById("auditVerdictBanner");
-  const verdictText = document.getElementById("auditVerdictText");
-  const expiryTag = document.getElementById("auditExpiryTag");
-  const scoreValue = document.getElementById("auditScoreValue");
-  const mfgDateEl = document.getElementById("auditMfgDate");
-  const expDateEl = document.getElementById("auditExpDate");
-  const shelfLifeEl = document.getElementById("auditShelfLife");
-  const additivesContainer = document.getElementById("auditAdditivesBadges");
-  const allergensContainer = document.getElementById("auditAllergensBadges");
-  const flagsList = document.getElementById("auditFlagsList");
-
-  // Target Form Input Elements for Auto-Fill
-  const productNameInput = document.getElementById("p_name");
-  const expiryDateInput = document.getElementById("p_exp");
-  const ingredientsInput = document.getElementById("p_ing");
-
-  if (!fileInput) return;
-
-  // 1. Drag & drop handlers
-  if (dropZone) {
-    dropZone.addEventListener("click", () => fileInput.click());
-
-    dropZone.addEventListener("dragover", (e) => {
-      e.preventDefault();
-      dropZone.style.borderColor = "#2563eb";
-      dropZone.style.background = "#eff6ff";
+  if (dropZone && fileInput) {
+    dropZone.addEventListener('click', () => {
+      stopActiveCamera();
+      fileInput.click();
     });
 
-    dropZone.addEventListener("dragleave", () => {
-      dropZone.style.borderColor = "#94a3b8";
-      dropZone.style.background = "#f8fafc";
+    dropZone.addEventListener('dragover', (e) => {
+      e.preventDefault();
+      dropZone.style.borderColor = '#1d4ed8';
+      dropZone.style.background = '#dbeafe';
     });
 
-    dropZone.addEventListener("drop", (e) => {
+    dropZone.addEventListener('dragleave', () => {
+      dropZone.style.borderColor = '#2563eb';
+      dropZone.style.background = '#eff6ff';
+    });
+
+    dropZone.addEventListener('drop', (e) => {
       e.preventDefault();
-      dropZone.style.borderColor = "#94a3b8";
-      dropZone.style.background = "#f8fafc";
+      dropZone.style.borderColor = '#2563eb';
+      dropZone.style.background = '#eff6ff';
+      stopActiveCamera();
       if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
         handleFileSelection(e.dataTransfer.files[0]);
       }
     });
   }
 
-  // 2. File input change listener
-  fileInput.addEventListener("change", (e) => {
-    if (e.target.files && e.target.files.length > 0) {
-      handleFileSelection(e.target.files[0]);
-    }
-  });
+  if (fileInput) {
+    fileInput.addEventListener('change', (e) => {
+      stopActiveCamera();
+      if (e.target.files && e.target.files.length > 0) {
+        handleFileSelection(e.target.files[0]);
+      }
+    });
+  }
 
   function handleFileSelection(file) {
-    if (!file.type.startsWith("image/")) {
-      alert("Please upload a valid image file (PNG, JPG, WebP).");
+    if (!file.type.startsWith('image/')) {
+      alert('Please upload a valid image file (PNG, JPG, WebP).');
       return;
     }
 
-    // Display image preview immediately
     const reader = new FileReader();
     reader.onload = function (evt) {
       if (imgElement) imgElement.src = evt.target.result;
-      if (imgPreviewContainer) imgPreviewContainer.style.display = "block";
+      if (imgPreviewContainer) imgPreviewContainer.style.display = 'block';
     };
     reader.readAsDataURL(file);
 
-    // Call Gemini Vision upload & analysis function
     uploadAndAnalyze(file);
   }
 
-  /**
-   * Sends file to Gemini Vision audit endpoint and updates UI + auto-fills form inputs.
-   * @param {File} file
-   */
   async function uploadAndAnalyze(file) {
-    // Show Loading state
     if (loadingIndicator) {
-      loadingIndicator.style.display = "block";
+      loadingIndicator.style.display = 'block';
       loadingIndicator.innerHTML = `
         <i class="fas fa-spinner fa-spin" style="font-size: 1.8rem; color: #2563eb; margin-bottom: 8px;"></i>
-        <div style="font-weight: 600; color: #1e293b;">Auditing with Gemini 2.5 Flash Vision...</div>
-        <small style="color: #64748b;">Extracting dates, ingredients, additives &amp; checking regulatory compliance</small>
+        <div style="font-weight: 600; color: #1e293b;">Extracting visible label text with Gemini 2.5 Flash...</div>
+        <small style="color: #64748b;">Evaluating through unified Regulatory Safety Auditor</small>
       `;
     }
-    if (placeholderBox) placeholderBox.style.display = "none";
-    if (dashboard) dashboard.style.display = "none";
+    if (placeholderBox) placeholderBox.style.display = 'none';
+    if (dashboard) dashboard.style.display = 'none';
     if (statusBadge) {
-      statusBadge.textContent = "Gemini Analyzing...";
-      statusBadge.style.background = "#fef3c7";
-      statusBadge.style.color = "#b45309";
+      statusBadge.textContent = 'Auditing Label...';
+      statusBadge.style.background = '#fef3c7';
+      statusBadge.style.color = '#b45309';
     }
 
     const formData = new FormData();
-    // Use field name 'labelImage' as expected by multer
-    formData.append("labelImage", file, file.name || "label.jpg");
+    formData.append('labelImage', file, file.name || 'label.jpg');
+    if (window.latestBarcodeData) {
+      formData.append('barcodeData', JSON.stringify(window.latestBarcodeData));
+    }
 
-    const endpointUrl = `${getBackendUrl()}/api/v1/audit-label`;
+    const token = localStorage.getItem('fs_token');
+    const headers = token ? { Authorization: `Bearer ${token}` } : {};
 
     try {
-      const response = await fetch(endpointUrl, {
-        method: "POST",
+      const response = await fetch(`${getBackendUrl()}/api/v1/audit-label`, {
+        method: 'POST',
+        headers,
         body: formData,
       });
 
@@ -132,209 +127,211 @@
       }
 
       const resJson = await response.json();
-      const parsedData = resJson.data || resJson;
+      const extracted = resJson.extracted || {};
+      const audit = resJson.audit;
 
-      // 1. Auto-fill manual form fields
-      autoFillFormInputs(parsedData);
+      window.latestLabelData = extracted;
+      window.latestAuditResult = audit;
 
-      // 2. Render audit dashboard cards
-      renderAuditResults(parsedData);
+      // If only a barcode was visible (no ingredients), automatically run barcode lookup
+      if (
+        audit &&
+        audit.verdict_code === 'insufficient' &&
+        resJson.barcode_detected &&
+        typeof window.fetchProductFromAPI === 'function'
+      ) {
+        if (statusBadge) {
+          statusBadge.textContent = `Barcode ${resJson.barcode_detected} detected — looking up...`;
+        }
+        await window.fetchProductFromAPI(resJson.barcode_detected);
+        return;
+      }
+
+      if (!audit.name_mismatch) {
+        autoFillFormInputs(extracted);
+      }
+
+      renderUnifiedAuditResult(audit);
     } catch (err) {
-      console.error("Gemini Vision Label Audit failed:", err);
+      console.error('Label Audit failed:', err);
       if (statusBadge) {
-        statusBadge.textContent = "Audit Failed";
-        statusBadge.style.background = "#fee2e2";
-        statusBadge.style.color = "#991b1b";
+        statusBadge.textContent = 'Audit Failed';
+        statusBadge.style.background = '#fee2e2';
+        statusBadge.style.color = '#991b1b';
       }
       if (placeholderBox) {
-        placeholderBox.style.display = "block";
+        placeholderBox.style.display = 'block';
         placeholderBox.innerHTML = `
-          <div style="color:#ef4444; font-weight:600;"><i class="fas fa-exclamation-triangle"></i> Gemini Vision Analysis Error</div>
+          <div style="color:#ef4444; font-weight:600;"><i class="fas fa-exclamation-triangle"></i> Label Audit Error</div>
           <div style="color:#64748b; font-size:0.85rem; margin-top:4px;">${err.message}</div>
-          <small style="color:#94a3b8; display:block; margin-top:6px;">Check that GEMINI_API_KEY is configured in backend/.env</small>
         `;
       }
     } finally {
-      if (loadingIndicator) loadingIndicator.style.display = "none";
+      if (loadingIndicator) loadingIndicator.style.display = 'none';
     }
   }
 
-  /**
-   * Automatically maps extracted Gemini data into existing input fields
-   * @param {Object} data
-   */
   function autoFillFormInputs(data) {
-    // 1. Set Product Name
-    if (data.product_name && productNameInput) {
-      productNameInput.value = data.product_name;
-      highlightField(productNameInput);
-    }
-
-    // 2. Set Expiry Date (Convert DD/MM/YYYY to YYYY-MM-DD for HTML date picker)
-    if (data.expiry_date && expiryDateInput) {
-      const formattedDate = parseToInputDateFormat(data.expiry_date);
-      if (formattedDate) {
-        expiryDateInput.value = formattedDate;
-        highlightField(expiryDateInput);
+    if (!data) return;
+    const setVal = (id, val) => {
+      const el = document.getElementById(id);
+      if (el && val !== undefined && val !== null && val !== '') {
+        el.value = val;
+        highlightField(el);
       }
-    }
+    };
 
-    // 3. Set Comma-separated Ingredients
-    if (data.ingredients && Array.isArray(data.ingredients) && data.ingredients.length > 0 && ingredientsInput) {
-      ingredientsInput.value = data.ingredients.join(", ");
-      highlightField(ingredientsInput);
-
-      // Trigger live input event if existing validators listen to it
-      ingredientsInput.dispatchEvent(new Event("input", { bubbles: true }));
+    setVal('p_name', data.product_name);
+    if (data.expiry_date) {
+      const formattedDate = parseToInputDateFormat(data.expiry_date);
+      if (formattedDate) setVal('p_exp', formattedDate);
     }
+    if (Array.isArray(data.ingredients) && data.ingredients.length > 0) {
+      setVal('p_ing', data.ingredients.join(', '));
+    }
+    if (data.fssai_license_number) setVal('fssai', data.fssai_license_number);
+
+    const nut = data.nutrition || {};
+    if (nut.kcal !== null && nut.kcal !== undefined) setVal('n_kcal', nut.kcal);
+    if (nut.sugar_g !== null && nut.sugar_g !== undefined) setVal('n_sugar', nut.sugar_g);
+    if (nut.sodium_mg !== null && nut.sodium_mg !== undefined) setVal('n_sodium', nut.sodium_mg);
+    if (nut.saturated_fat_g !== null && nut.saturated_fat_g !== undefined) setVal('n_sat', nut.saturated_fat_g);
+    if (nut.trans_fat_g !== null && nut.trans_fat_g !== undefined) setVal('n_trans', nut.trans_fat_g);
   }
 
   function highlightField(inputEl) {
-    inputEl.style.transition = "background-color 0.5s ease";
-    inputEl.style.backgroundColor = "#ecfdf5";
+    inputEl.style.transition = 'background-color 0.5s ease';
+    inputEl.style.backgroundColor = '#ecfdf5';
     setTimeout(() => {
-      inputEl.style.backgroundColor = "";
+      inputEl.style.backgroundColor = '';
     }, 1500);
   }
 
   function parseToInputDateFormat(dateStr) {
     if (!dateStr) return null;
-    // Check if DD/MM/YYYY or DD-MM-YYYY
     const dmy = dateStr.match(/^(\d{1,2})[-/](\d{1,2})[-/](\d{4})$/);
     if (dmy) {
-      const day = dmy[1].padStart(2, "0");
-      const month = dmy[2].padStart(2, "0");
-      const year = dmy[3];
-      return `${year}-${month}-${day}`;
+      return `${dmy[3]}-${dmy[2].padStart(2, '0')}-${dmy[1].padStart(2, '0')}`;
     }
-    // Check if YYYY-MM-DD
     if (/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) return dateStr;
-    // Fallback Date parser
     const parsed = new Date(dateStr);
-    if (!isNaN(parsed.getTime())) {
-      return parsed.toISOString().split("T")[0];
-    }
-    return null;
+    return !isNaN(parsed.getTime()) ? parsed.toISOString().split('T')[0] : null;
   }
 
   /**
-   * Renders the parsed Gemini data to the Audit Dashboard
-   * @param {Object} data
+   * Renders any unified auditEngine.js response into the shared Auditor dashboard.
    */
-  function renderAuditResults(data) {
-    if (!dashboard) return;
-    dashboard.style.display = "block";
+  function renderUnifiedAuditResult(audit) {
+    if (!dashboard || !audit) return;
+    if (placeholderBox) placeholderBox.style.display = 'none';
+    if (loadingIndicator) loadingIndicator.style.display = 'none';
+    dashboard.style.display = 'block';
 
-    const risk = data.safety_risk_level || "Low";
-    const isSafe = risk === "Low";
-    const isCaution = risk === "Moderate";
+    window.latestAuditResult = audit;
 
-    // 1. Safety Score & Verdict banner styling
-    const calculatedScore = isSafe ? 90 : isCaution ? 60 : 25;
-    if (scoreValue) scoreValue.textContent = `${calculatedScore}/100`;
+    const code = audit.verdict_code || 'insufficient';
+    const isInsufficient = code === 'insufficient';
+    const isSafe = code === 'safe';
+    const isCaution = code === 'caution';
+
+    if (scoreValue) {
+      scoreValue.textContent = audit.safety_score !== null && audit.safety_score !== undefined
+        ? `${audit.safety_score}/100`
+        : '--';
+    }
 
     if (verdictText) {
-      verdictText.textContent = isSafe
-        ? "Safe / Compliant"
-        : isCaution
-        ? "Caution / Additives Detected"
-        : "High Regulatory Risk";
+      let label = audit.verdict || 'Insufficient information - upload the back label';
+      if (audit.provisional && audit.provisional_note) {
+        label += ` (${audit.provisional_note})`;
+      }
+      verdictText.textContent = label;
     }
 
     if (verdictBanner) {
-      if (isSafe) {
-        verdictBanner.style.background = "#f0fdf4";
-        verdictBanner.style.border = "1px solid #86efac";
-        verdictBanner.style.color = "#15803d";
+      if (isInsufficient) {
+        verdictBanner.style.background = '#f1f5f9';
+        verdictBanner.style.border = '1px solid #94a3b8';
+        verdictBanner.style.color = '#334155';
+      } else if (isSafe) {
+        verdictBanner.style.background = '#f0fdf4';
+        verdictBanner.style.border = '1px solid #86efac';
+        verdictBanner.style.color = '#15803d';
       } else if (isCaution) {
-        verdictBanner.style.background = "#fffbeb";
-        verdictBanner.style.border = "1px solid #fde68a";
-        verdictBanner.style.color = "#b45309";
+        verdictBanner.style.background = '#fffbeb';
+        verdictBanner.style.border = '1px solid #fde68a';
+        verdictBanner.style.color = '#b45309';
       } else {
-        verdictBanner.style.background = "#fef2f2";
-        verdictBanner.style.border = "1px solid #fca5a5";
-        verdictBanner.style.color = "#b91c1c";
+        verdictBanner.style.background = '#fef2f2';
+        verdictBanner.style.border = '1px solid #fca5a5';
+        verdictBanner.style.color = '#b91c1c';
       }
     }
 
-    // 2. Dates
-    if (mfgDateEl) mfgDateEl.textContent = data.manufacturing_date || "Not Listed";
-    if (expDateEl) expDateEl.textContent = data.expiry_date || "Not Listed";
-    if (shelfLifeEl) {
-      shelfLifeEl.textContent = data.expiry_date ? `EXP: ${data.expiry_date}` : "Shelf Life Unspecified";
-    }
+    const dates = audit.dates || {};
+    if (mfgDateEl) mfgDateEl.textContent = dates.mfg_date || 'Not Listed';
+    if (expDateEl) expDateEl.textContent = dates.exp_date || 'Not Listed';
+    if (shelfLifeEl) shelfLifeEl.textContent = dates.shelf_life_status || 'Date Unspecified';
     if (expiryTag) {
-      expiryTag.textContent = data.expiry_date
-        ? `Expiry Date: ${data.expiry_date}`
-        : "No explicit expiry on label";
+      expiryTag.textContent = audit.name_mismatch_warning
+        ? `⚠️ ${audit.name_mismatch_warning}`
+        : (dates.exp_date ? `Expiry: ${dates.exp_date} (${dates.shelf_life_status})` : 'Expiry date not listed');
     }
 
-    // 3. Additive Badges
     if (additivesContainer) {
-      const additives = data.flagged_additives || [];
-      if (additives.length === 0) {
-        additivesContainer.innerHTML =
-          '<span style="color:#64748b; font-size:0.8rem;">No high-risk chemical additives or INS codes flagged.</span>';
-      } else {
-        additivesContainer.innerHTML = additives
-          .map((item) => {
-            return `
-              <span style="padding: 3px 8px; border-radius: 6px; font-size: 0.75rem; font-weight: 600; background: #fee2e2; color: #991b1b; border: 1px solid #fca5a5;">
-                <i class="fas fa-flask"></i> ${item}
-              </span>
-            `;
-          })
-          .join("");
-      }
+      const additives = audit.additives || [];
+      additivesContainer.innerHTML = additives.length === 0
+        ? '<span style="color:#64748b; font-size:0.8rem;">No flagged chemical additives or INS codes detected.</span>'
+        : additives.map(a => `
+            <span style="padding: 3px 8px; border-radius: 6px; font-size: 0.75rem; font-weight: 600; background: #fee2e2; color: #991b1b; border: 1px solid #fca5a5;">
+              <i class="fas fa-flask"></i> ${a.code} (${a.name})
+            </span>
+          `).join('');
     }
 
-    // 4. Allergen Badges
     if (allergensContainer) {
-      const allergens = data.allergens || [];
-      if (allergens.length === 0) {
-        allergensContainer.innerHTML =
-          '<span style="color:#64748b; font-size:0.8rem;">No common allergens explicitly detected.</span>';
-      } else {
-        allergensContainer.innerHTML = allergens
-          .map((alg) => {
-            return `
-              <span style="padding: 3px 8px; border-radius: 6px; font-size: 0.75rem; font-weight: 600; background: #fef3c7; color: #92400e; border: 1px solid #fde68a;">
-                <i class="fas fa-exclamation-triangle"></i> ${alg}
-              </span>
-            `;
-          })
-          .join("");
-      }
+      const allergens = audit.allergens || [];
+      allergensContainer.innerHTML = allergens.length === 0
+        ? '<span style="color:#64748b; font-size:0.8rem;">No common allergens explicitly detected.</span>'
+        : allergens.map(alg => `
+            <span style="padding: 3px 8px; border-radius: 6px; font-size: 0.75rem; font-weight: 600; background: #fef3c7; color: #92400e; border: 1px solid #fde68a;">
+              <i class="fas fa-exclamation-triangle"></i> ${alg.group}
+            </span>
+          `).join('');
     }
 
-    // 5. Regulatory Flags & Summary List
     if (flagsList) {
-      const items = [];
-      if (data.product_name) items.push(`Identified Product: <strong>${data.product_name}</strong>`);
-      if (data.manufacturing_date) items.push(`Manufacturing Date: ${data.manufacturing_date}`);
-      if (data.expiry_date) items.push(`Expiry Date: ${data.expiry_date}`);
-      if (data.ingredients && data.ingredients.length > 0) {
-        items.push(`Extracted Ingredients (${data.ingredients.length}): ${data.ingredients.slice(0, 5).join(", ")}${data.ingredients.length > 5 ? "..." : ""}`);
+      const items = [...(audit.regulatory_flags || [])];
+      if (audit.product_name) {
+        items.unshift(`Product: <strong>${audit.product_name}</strong>`);
       }
-      if (data.flagged_additives && data.flagged_additives.length > 0) {
-        items.push(`Flagged Additives: ${data.flagged_additives.join(", ")}`);
+      if (audit.ingredients && audit.ingredients.length > 0) {
+        items.push(`Ingredients (${audit.ingredients.length}): ${audit.ingredients.slice(0, 6).join(', ')}${audit.ingredients.length > 6 ? '...' : ''}`);
       }
-      if (data.allergens && data.allergens.length > 0) {
-        items.push(`Allergen Warnings: ${data.allergens.join(", ")}`);
-      }
-      items.push(`Risk Level Assessment: <strong>${risk}</strong>`);
-
-      flagsList.innerHTML = items.map((f) => `<li>${f}</li>`).join("");
+      flagsList.innerHTML = items.map(f => `<li>${f}</li>`).join('');
     }
 
-    // 6. Header Status Badge
     if (statusBadge) {
-      statusBadge.textContent = isSafe ? "Gemini: Safe" : isCaution ? "Gemini: Caution" : "Gemini: High Risk";
-      statusBadge.style.background = isSafe ? "#dcfce7" : isCaution ? "#fef3c7" : "#fee2e2";
-      statusBadge.style.color = isSafe ? "#166534" : isCaution ? "#92400e" : "#991b1b";
+      if (isInsufficient) {
+        statusBadge.textContent = 'Insufficient Info';
+        statusBadge.style.background = '#e2e8f0';
+        statusBadge.style.color = '#334155';
+      } else if (isSafe) {
+        statusBadge.textContent = audit.provisional ? 'Provisional: Safe' : 'Auditor: Safe';
+        statusBadge.style.background = '#dcfce7';
+        statusBadge.style.color = '#166534';
+      } else if (isCaution) {
+        statusBadge.textContent = audit.provisional ? 'Provisional: Caution' : 'Auditor: Caution';
+        statusBadge.style.background = '#fef3c7';
+        statusBadge.style.color = '#92400e';
+      } else {
+        statusBadge.textContent = 'Auditor: Unsafe';
+        statusBadge.style.background = '#fee2e2';
+        statusBadge.style.color = '#991b1b';
+      }
     }
   }
 
-  // Export to window for external button access if needed
   window.uploadAndAnalyze = uploadAndAnalyze;
+  window.renderUnifiedAuditResult = renderUnifiedAuditResult;
 })();

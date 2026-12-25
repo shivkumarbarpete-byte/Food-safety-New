@@ -387,75 +387,121 @@ document.addEventListener('DOMContentLoaded', function () {
         labChart = new Chart(c.getContext('2d'), { type: 'bar', data: { labels: ['Average', 'Safe Limit'], datasets: [{ data: [mean, limit], backgroundColor: ['#16a34a', '#d1d5db'], borderWidth: 1 }] }, options: { indexAxis: 'y', scales: { x: { beginAtZero: true } }, plugins: { legend: { display: false } }, maintainAspectRatio: false } });
     }
 
-    function runChecks() {
+    // Unified Auditor API caller: every path (barcode, manual form, questionnaire) evaluates via auditEngine.js
+    async function callUnifiedAuditAPI(payload) {
+        var baseUrl = window.API_BASE || 'http://localhost:5000';
+        var token = localStorage.getItem('fs_token');
+        var headers = { 'Content-Type': 'application/json' };
+        if (token) headers['Authorization'] = 'Bearer ' + token;
+
+        var res = await fetch(baseUrl + '/api/v1/audit', {
+            method: 'POST',
+            headers: headers,
+            body: JSON.stringify(payload || {})
+        });
+        if (!res.ok) {
+            var errData = await res.json().catch(function () { return {}; });
+            throw new Error(errData.message || 'Audit API error (' + res.status + ')');
+        }
+        var data = await res.json();
+        if (data && data.audit && typeof window.renderUnifiedAuditResult === 'function') {
+            window.renderUnifiedAuditResult(data.audit);
+        }
+        return data;
+    }
+    window.callUnifiedAuditAPI = callUnifiedAuditAPI;
+
+    function buildManualDataFromForm() {
+        var name = el('p_name') ? el('p_name').value.trim() : '';
+        var cat = el('p_cat') ? el('p_cat').value : '';
+        var exp = el('p_exp') ? el('p_exp').value : '';
+        var ing = el('p_ing') ? el('p_ing').value.trim() : '';
+        var origin = el('p_origin') ? el('p_origin').value : '';
+        var fssai = el('fssai') ? el('fssai').value.trim() : '';
+        var sugar = numVal('n_sugar'), sodium = numVal('n_sodium'), sat = numVal('n_sat'), trans = numVal('n_trans'), kcal = numVal('n_kcal');
+
+        return {
+            product_name: name || null,
+            category: cat || null,
+            expiry_date: exp || null,
+            ingredients: ing ? ing.split(/[,;]+/).map(function (s) { return s.trim(); }).filter(Boolean) : [],
+            origin: origin || null,
+            fssai_license_number: fssai || null,
+            nutrition: {
+                kcal: kcal,
+                sugar_g: sugar,
+                sodium_mg: sodium,
+                saturated_fat_g: sat,
+                trans_fat_g: trans
+            }
+        };
+    }
+
+    async function runChecks() {
         var _runBtn = el('runBtn');
         setButtonLoading(_runBtn, true, 'Evaluating...');
-        showToast('Evaluating safety risk score...', 'info', 2000);
+        showToast('Evaluating through unified Safety Auditor...', 'info', 2000);
         try {
         var r = analyze();
-        if (el('k_overall')) el('k_overall').textContent = r.riskLevelState;
-        if (el('k_exp')) el('k_exp').textContent = r.expStatus;
-        if (el('k_add')) el('k_add').textContent = r.additiveCount;
-        if (el('k_all')) el('k_all').textContent = r.allergenCount;
-        if (el('k_origin')) el('k_origin').textContent = r.originStatus;
+        var manualData = buildManualDataFromForm();
+        var apiResp = await callUnifiedAuditAPI({
+            labelData: window.latestLabelData || null,
+            barcodeData: window.latestBarcodeData || null,
+            manualData: manualData,
+            questionnairePenalty: window.latestQuestionnairePenalty || 0
+        });
+        var audit = apiResp && apiResp.audit ? apiResp.audit : null;
 
-        if (el('dataSourceBadge')) {
-            el('dataSourceBadge').innerHTML = '<strong>Data Origin:</strong> <span class="badge" style="background:#e0f2fe; color:#0369a1;">' + escapeHtml(r.dataOrigin) + '</span>';
+        if (audit) {
+            var unifiedScore = audit.safety_score;
+            var unifiedVerdict = audit.verdict + (audit.provisional && audit.provisional_note ? ' (' + audit.provisional_note + ')' : '');
+            var unifiedBadge = audit.verdict_code === 'safe' ? 'badge-safe' : (audit.verdict_code === 'unsafe' ? 'badge-risk' : 'badge-warn');
+
+            if (el('k_overall')) el('k_overall').textContent = audit.verdict.toUpperCase();
+            if (el('k_exp')) el('k_exp').textContent = (audit.dates && audit.dates.shelf_life_status) || r.expStatus;
+            if (el('k_add')) el('k_add').textContent = audit.additives ? audit.additives.length : 0;
+            if (el('k_all')) el('k_all').textContent = audit.allergens ? audit.allergens.length : 0;
+            if (el('k_origin')) el('k_origin').textContent = r.originStatus;
+
+            if (el('dataSourceBadge')) {
+                var srcLabel = (audit.sources && audit.sources.length) ? audit.sources.join(' + ') : r.dataOrigin;
+                el('dataSourceBadge').innerHTML = '<strong>Data Origin:</strong> <span class="badge" style="background:#e0f2fe; color:#0369a1;">' + escapeHtml(srcLabel) + '</span>';
+            }
+
+            var ul = el('bullets');
+            if (ul) {
+                ul.innerHTML = '';
+                (audit.regulatory_flags || []).forEach(function (n) {
+                    var li = document.createElement('li');
+                    li.innerHTML = '<i class="fas fa-info-circle"></i> ' + escapeHtml(n);
+                    ul.appendChild(li);
+                });
+                // Show Lab/Inspector measurements separately from the label verdict
+                if (window.currentMode !== 'consumer' && (r.pH !== null || r.moisture !== null || r.temperature !== null)) {
+                    var labLi = document.createElement('li');
+                    labLi.innerHTML = '<i class="fas fa-microscope"></i> <strong>Lab Measurements (separate from label verdict):</strong> pH=' + (r.pH !== null ? r.pH : 'N/A') + ', Moisture=' + (r.moisture !== null ? r.moisture + '%' : 'N/A') + ', Temp=' + (r.temperature !== null ? r.temperature + '°C (' + r.tempStatus + ')' : 'N/A');
+                    ul.appendChild(labLi);
+                }
+            }
+
+            var v = el('verdict');
+            if (v) {
+                var scoreLabel = unifiedScore !== null && unifiedScore !== undefined ? ' (Safety Score: ' + unifiedScore + '/100)' : '';
+                v.innerHTML = '<strong>' + escapeHtml(unifiedVerdict) + '</strong>' + scoreLabel;
+                v.className = 'badge ' + unifiedBadge;
+            }
         }
 
         if (el('inputWarningBanner')) {
             if (r.missingFields && r.missingFields.length > 0) {
                 el('inputWarningBanner').style.display = 'block';
-                el('inputWarningBanner').innerHTML = '⚠️ <strong>Input Data Warning:</strong> Data unavailable or out of range for [' + escapeHtml(r.missingFields.join(', ')) + ']. Assessment accuracy depends on the quality and completeness of the input data.';
+                el('inputWarningBanner').innerHTML = '⚠️ <strong>Missing Fields:</strong> [' + escapeHtml(r.missingFields.join(', ')) + ']. Missing data is not treated as safe or penalized.';
             } else {
                 el('inputWarningBanner').style.display = 'none';
             }
         }
 
-        var ul = el('bullets'); if (ul) { ul.innerHTML = ''; r.notes.forEach(function (n) { var li = document.createElement('li'); li.innerHTML = '<i class="fas fa-info-circle"></i> ' + n; ul.appendChild(li); }); }
-        var v = el('verdict');
-        if (v) {
-            var labelText = (r.score <= 40 ? 'SAFE' : (r.score >= 70 ? 'UNSAFE' : 'CAUTION'));
-            if (r.riskLevelState === 'INSUFFICIENT INFORMATION') labelText = 'INSUFFICIENT INFO';
-            v.innerHTML = '<strong>' + labelText + '</strong> (Risk Score: ' + r.score + '/100) — ' + escapeHtml(r.verdict);
-            v.className = 'badge ' + r.badge;
-        }
         var fd = el('fopWarnings'); if (fd) { if (r.fopWarnings.length) { fd.innerHTML = '🚨 ' + r.fopWarnings.join(' • '); fd.style.display = 'block'; } else fd.style.display = 'none'; }
-
-        // Render "Why was this result given?" breakdown box
-        var whyBox = el('resultWhyBox');
-        if (whyBox) {
-            var whyHtml = '<div style="background:#f8fafc; border:1px solid #cbd5e1; border-radius:8px; padding:12px 16px; margin-top:12px; font-size: 0.9rem; color: #334155;">';
-            whyHtml += '<h5 style="color:#0284c7; margin-bottom:4px;">WHAT WE CHECKED</h5>';
-            whyHtml += '<p style="margin-top:0; margin-bottom:12px;">✓ Expiry ✓ Ingredients ✓ Allergens ✓ Additives ✓ Label information</p>';
-            
-            whyHtml += '<h5 style="color:#0284c7; margin-bottom:4px;">WHAT WE FOUND</h5>';
-            whyHtml += '<p style="margin-top:0; margin-bottom:12px;">' + escapeHtml(r.verdict) + '</p>';
-            
-            whyHtml += '<h5 style="color:#0284c7; margin-bottom:4px;">WHY</h5>';
-            whyHtml += '<ul style="margin-top:0; margin-bottom:12px; padding-left:20px;">';
-            if (r.riskLevelState === 'INSUFFICIENT INFORMATION') {
-                whyHtml += '<li>Required product information (name, expiry date, ingredients) was not provided.</li>';
-            } else {
-                if (r.expStatus.startsWith('Expired')) whyHtml += '<li>Product is past its expiry/best-before date (' + escapeHtml(r.expStatus) + ').</li>';
-                else if (r.expStatus.startsWith('Near')) whyHtml += '<li>Product is near its expiry date (' + escapeHtml(r.expStatus) + ').</li>';
-                else if (r.expStatus === 'Data unavailable') whyHtml += '<li>Expiry / best-before date was not provided.</li>';
-                if (r.allergenCount > 0) whyHtml += '<li>' + r.allergenCount + ' potential allergen(s) detected in ingredients.</li>';
-                if (r.additiveCount > 0) whyHtml += '<li>' + r.additiveCount + ' additive(s) / E-numbers flagged on watchlist.</li>';
-                if (r.fopWarnings && r.fopWarnings.length > 0) whyHtml += '<li>Front-of-pack nutrition concerns: ' + escapeHtml(r.fopWarnings.join(', ')) + '.</li>';
-                if (r.originStatus === 'Imported') whyHtml += '<li>Product is imported; origin screening applied.</li>';
-                if (!r.fssai || !/^\d{14}$/.test(r.fssai)) whyHtml += '<li>FSSAI license number is missing or invalid format.</li>';
-                if (r.score <= 30 && r.allergenCount === 0 && r.additiveCount === 0 && (!r.fopWarnings || r.fopWarnings.length === 0)) {
-                    whyHtml += '<li>The available product information did not trigger the configured screening rules.</li>';
-                }
-            }
-            whyHtml += '</ul>';
-            
-            whyHtml += '<h5 style="color:#0284c7; margin-bottom:4px;">WHAT WE CANNOT DETERMINE</h5>';
-            whyHtml += '<p style="margin-top:0; margin-bottom:0;">Barcode and label information cannot confirm microbiological, chemical contaminant or laboratory-only hazards.</p>';
-            whyHtml += '</div>';
-            whyBox.innerHTML = whyHtml;
-        }
 
         if (riskChart) { riskChart.data.labels = Object.keys(r.breakdown); riskChart.data.datasets[0].data = Object.values(r.breakdown); riskChart.update(); }
 
@@ -464,7 +510,9 @@ document.addEventListener('DOMContentLoaded', function () {
             resCard.scrollIntoView({ behavior: 'smooth', block: 'start' });
         }
 
-        showToast('Safety check complete: ' + r.verdict, r.score > 60 ? 'error' : (r.score > 30 ? 'warning' : 'success'));
+        var toastMsg = audit ? (audit.verdict + (audit.safety_score !== null ? ' (' + audit.safety_score + '/100)' : '')) : r.verdict;
+        var toastType = audit && audit.verdict_code === 'unsafe' ? 'error' : (audit && audit.verdict_code === 'safe' ? 'success' : 'warning');
+        showToast('Audit complete: ' + toastMsg, toastType);
         } catch (err) {
             showToast('Safety check failed: ' + (err.message || err), 'error');
         } finally {
@@ -1322,248 +1370,7 @@ async function renderHistory() {
 
     // ============================================================
     //  IMAGE LABEL 
-    // ============================================================
-
-    function realImageAnalysis(imageDataUrl) {
-        return new Promise(function (resolve) {
-            var img = new Image();
-            img.onload = function () {
-                var canvas = document.createElement('canvas');
-                canvas.width = img.width;
-                canvas.height = img.height;
-                var ctx = canvas.getContext('2d');
-                ctx.drawImage(img, 0, 0);
-                var pixels = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
-                var total = pixels.length / 4;
-
-                var red = 0, green = 0, blue = 0, yellow = 0, orange = 0, brown = 0, cream = 0, white = 0, dark = 0;
-                var satSum = 0;
-
-                for (var i = 0; i < pixels.length; i += 4) {
-                    var r = pixels[i], g = pixels[i + 1], b = pixels[i + 2];
-                    var maxC = Math.max(r, g, b), minC = Math.min(r, g, b);
-                    var sat = maxC === 0 ? 0 : (maxC - minC) / maxC;
-                    satSum += sat;
-                    if (r > 240 && g > 240 && b > 240) white++;
-                    if ((r + g + b) / 3 < 40) dark++;
-                    if (sat > 0.15) {
-                        if (r > 150 && r > g * 1.5 && r > b * 1.5) red++;
-                        if (g > 100 && g > r * 1.3 && g > b * 1.3) green++;
-                        if (b > 120 && b > r * 1.3 && b > g * 1.3) blue++;
-                        if (r > 150 && g > 150 && b < 100) yellow++;
-                        if (r > 180 && g > 80 && g < 180 && b < 80) orange++;
-                        if (r > 80 && r < 180 && g > 30 && g < 120 && b < 80) brown++;
-                        if (r > 200 && g > 180 && b > 140 && b < 200) cream++;
-                    }
-                }
-
-                var p = { red: red / total * 100, green: green / total * 100, blue: blue / total * 100, yellow: yellow / total * 100, orange: orange / total * 100, brown: brown / total * 100, cream: cream / total * 100, white: white / total * 100, dark: dark / total * 100 };
-
-                var scores = {};
-                scores['Fresh Produce'] = p.green * 3 + p.yellow * 0.5;
-                scores['Dairy'] = p.cream * 4 + p.white * 2 + p.blue * 1.5;
-                scores['Meat & Poultry'] = p.red * 4 + p.brown * 2 + p.dark;
-                scores['Packaged Snack'] = p.yellow * 3.5 + p.orange * 3 + p.red;
-                scores['Beverage'] = p.blue * 3 + p.orange * 2 + p.white * 1.5;
-                scores['Bakery'] = p.brown * 4 + p.cream * 2 + p.yellow;
-                scores['Frozen Food'] = p.blue * 4 + p.white * 3;
-                scores['Baby Food'] = p.cream * 3 + p.white * 2;
-                scores['Seafood'] = p.blue * 3 + p.red * 2 + p.brown;
-                scores['Street Food'] = p.orange * 3 + p.yellow * 2 + p.red * 1.5;
-
-                var sorted = Object.entries(scores).sort(function (a, b) { return b[1] - a[1]; });
-                var topCat = sorted[0][0], secondCat = sorted[1][0];
-                var gap = sorted[0][1] - sorted[1][1];
-                var confidence = Math.min(Math.max(Math.round((gap / (sorted[0][1] + sorted[1][1])) * 100 + 25), 30), 70);
-
-                var vegScore = p.green + p.yellow + p.cream;
-                var nonVegScore = p.red + p.brown + p.dark;
-                var veg = Math.abs(vegScore - nonVegScore) < 3 ? "Unclear ⚠️" : (vegScore > nonVegScore ? "Likely Veg 🟢" : "Likely Non-Veg 🔴");
-
-                var colorTotal = p.red + p.green + p.blue + p.yellow + p.orange + p.brown + p.cream;
-                var isFood = colorTotal > 30;
-
-                var checks = [];
-                if (colorTotal > 30) checks.push("✓ Food colors (" + colorTotal.toFixed(0) + "%)"); else checks.push("✗ Low food colors");
-                if (dark > 5 || white > 2) checks.push("✓ Text detected"); else checks.push("⚠️ Little text");
-                if (canvas.width > 150) checks.push("✓ Resolution " + canvas.width + "x" + canvas.height); else checks.push("✗ Low resolution");
-
-                resolve({ isFood: isFood, topCat: topCat, secondCat: secondCat, confidence: confidence, veg: veg, checks: checks });
-            };
-            img.onerror = function () { resolve({ isFood: false, topCat: "Unknown", secondCat: "Unknown", confidence: 0, veg: "Unknown", checks: ["✗ Invalid image"] }); };
-            img.src = imageDataUrl;
-        });
-    }
-
-    async function analyzeLabelWithOCR(imageDataUrl) {
-        if (typeof Tesseract === 'undefined') {
-            return { text: '', topCat: 'Packaged Snack', confidence: 0, checks: ['OCR library unavailable'] };
-        }
-
-        var result = await Tesseract.recognize(imageDataUrl, 'eng');
-        var text = (result.data && result.data.text ? result.data.text : '').replace(/\s+/g, ' ').trim();
-        var lowerText = text.toLowerCase();
-        var categoryRules = [
-            { name: 'Dairy', words: ['milk', 'cheese', 'yogurt', 'curd', 'paneer', 'butter', 'ghee', 'dairy'] },
-            { name: 'Meat & Poultry', words: ['chicken', 'mutton', 'beef', 'pork', 'meat', 'poultry'] },
-            { name: 'Seafood', words: ['fish', 'seafood', 'salmon', 'tuna', 'prawn', 'shrimp'] },
-            { name: 'Fresh Produce', words: ['fruit', 'vegetable', 'fresh produce', 'apple', 'mango', 'tomato'] },
-            { name: 'Beverage', words: ['juice', 'drink', 'beverage', 'tea', 'coffee', 'cola', 'soda', 'water'] },
-            { name: 'Bakery', words: ['bread', 'biscuit', 'cookie', 'cake', 'bakery', 'pastry'] },
-            { name: 'Frozen Food', words: ['frozen', 'ice cream', 'pizza'] },
-            { name: 'Baby Food', words: ['baby', 'infant', 'formula'] },
-            { name: 'Street Food', words: ['street food', 'chaat', 'stall'] },
-            { name: 'Packaged Snack', words: ['chips', 'snack', 'namkeen', 'noodles', 'cracker', 'popcorn'] }
-        ];
-
-        var matches = categoryRules.map(function (rule) {
-            return { name: rule.name, score: rule.words.reduce(function (count, word) {
-                return count + (lowerText.indexOf(word) !== -1 ? 1 : 0);
-            }, 0) };
-        }).sort(function (a, b) { return b.score - a.score; });
-
-        var topCat = matches[0].score ? matches[0].name : 'Packaged Snack';
-        var confidence = Math.min(95, Math.max(35, Math.round((result.data && result.data.confidence) || (text ? 55 : 0))));
-        var likelyFood = !!text && (matches[0].score > 0 || /ingredients|nutrition|calories|net weight|manufactured|expiry|best before|food/i.test(text));
-        var checks = [];
-        checks.push(text ? 'OCR text extracted' : 'No readable text found');
-        checks.push(likelyFood ? 'Food-label terms detected' : 'Food terms not confirmed');
-
-        return { text: text, topCat: topCat, confidence: confidence, likelyFood: likelyFood, checks: checks };
-    }
-
-    async function enrichLabelFromOpenFoodFacts(ocrText) {
-        var query = ocrText.split(/\s+/).filter(function (word) {
-            return word.length > 2 && !/^(ingredients|nutrition|calories|manufactured|expiry|product|food|best|before)$/i.test(word);
-        }).slice(0, 5).join(' ');
-        if (!query) return null;
-        try {
-            var response = await fetch('https://world.openfoodfacts.org/cgi/search.pl?search_terms=' + encodeURIComponent(query) + '&search_simple=1&action=process&json=1&page_size=1');
-            if (!response.ok) return null;
-            var data = await response.json();
-            var product = data.products && data.products[0];
-            if (!product || !product.product_name) return null;
-            return product;
-        } catch (err) {
-            console.warn('Open Food Facts label enrichment unavailable', err);
-            return null;
-        }
-    }
-
-    function getLabelProductName(text) {
-        var ignored = /^(ingredients|nutrition|nutrition facts|calories|net weight|manufactured|mfd|expiry|exp|best before|food product|serving size|per 100g)$/i;
-        var lines = text.split(/\n|(?=ingredients|nutrition|calories|net weight|best before)/i)
-            .map(function (line) { return line.replace(/[^a-zA-Z0-9&' -]/g, ' ').replace(/\s+/g, ' ').trim(); })
-            .filter(function (line) { return line.length >= 3 && line.length <= 80 && !ignored.test(line); });
-        return lines[0] || '';
-    }
-
-    function getLabelIngredients(text) {
-        var match = text.match(/ingredients?\s*[:\-]?\s*(.*?)(?=nutrition|allergen|contains|net weight|manufactured|best before|expiry|$)/i);
-        return match && match[1] ? match[1].trim() : '';
-    }
-
-    function getLabelNumber(text, pattern) {
-        var match = text.match(pattern);
-        return match && match[1] ? match[1].replace(',', '.').trim() : '';
-    }
-
-    function fillFormFromLabel(details) {
-        if (details.name && el('p_name')) el('p_name').value = details.name;
-        if (details.category && el('p_cat')) {
-            el('p_cat').value = details.category;
-            el('p_cat').dispatchEvent(new Event('change', { bubbles: true }));
-        }
-        if (details.ingredients && el('p_ing')) el('p_ing').value = details.ingredients;
-        if (details.expiry && el('p_exp')) el('p_exp').value = details.expiry;
-        if (details.kcal && el('n_kcal')) el('n_kcal').value = details.kcal;
-        if (details.sugar && el('n_sugar')) el('n_sugar').value = details.sugar;
-        if (details.sodium && el('n_sodium')) el('n_sodium').value = details.sodium;
-        if (details.sat && el('n_sat')) el('n_sat').value = details.sat;
-        window.lastDataOrigin = details.source || 'Extracted from uploaded product label';
-    }
-
-
-    // ========== IMAGE UPLOAD - EK ALERT, NO HTML ==========
-    var labelInput = el('labelImage');
-    var previewDiv = el('imagePreview');
-
-    if (labelInput && previewDiv) {
-        labelInput.addEventListener('change', function (e) {
-            var file = e.target.files[0];
-            if (!file) return;
-            if (!file.type.startsWith('image/')) { showToast("Please upload an image file (JPG/PNG)", "error"); return; }
-
-            var reader = new FileReader();
-            reader.onload = function (ev) {
-                var imageDataUrl = ev.target.result;
-
-                
-                previewDiv.innerHTML = '<img src="' + imageDataUrl + '" style="max-width:100%; max-height:250px; border-radius:8px; border:2px solid #e5e7eb;">';
-                var loadingResult = el('imageResult');
-                if (loadingResult) {
-                    loadingResult.style.display = 'block';
-                    loadingResult.style.background = '#eff6ff';
-                    loadingResult.style.border = '2px solid #3b82f6';
-                    loadingResult.innerHTML = '<span class="loader"></span> Reading label text and checking Open Food Facts...';
-                }
-
-                                analyzeLabelWithOCR(imageDataUrl).then(async function (r) {
-                    var imgRes = el('imageResult');
-                    var product = r.text ? await enrichLabelFromOpenFoodFacts(r.text) : null;
-                    var category = product ? (product.categories || '').toLowerCase() : '';
-                    var productName = product && product.product_name ? product.product_name : getLabelProductName(r.text);
-                    var detectedCategory = r.topCat;
-                    if (category.indexOf('dairy') !== -1 || category.indexOf('milk') !== -1) detectedCategory = 'Dairy';
-                    if (category.indexOf('beverage') !== -1 || category.indexOf('drink') !== -1) detectedCategory = 'Beverage';
-                    if (category.indexOf('bakery') !== -1 || category.indexOf('bread') !== -1) detectedCategory = 'Bakery';
-                    if (category.indexOf('frozen') !== -1) detectedCategory = 'Frozen Food';
-                    if (category.indexOf('baby') !== -1) detectedCategory = 'Baby Food';
-                    var labelIngredients = (product && (product.ingredients_text || product.ingredients_text_en)) || getLabelIngredients(r.text);
-                    var labelNutrition = product && product.nutriments ? product.nutriments : {};
-                    var labelDetails = {
-                        name: productName,
-                        category: detectedCategory && (product || r.likelyFood) ? detectedCategory : '',
-                        ingredients: labelIngredients,
-                        kcal: labelNutrition['energy-kcal_100g'] || getLabelNumber(r.text, /(?:energy|calories|kcal)[^\d]{0,12}(\d+(?:[.,]\d+)?)/i),
-                        sugar: labelNutrition.sugars_100g || getLabelNumber(r.text, /sugars?[^\d]{0,12}(\d+(?:[.,]\d+)?)/i),
-                        sodium: labelNutrition.sodium_100g ? labelNutrition.sodium_100g * 1000 : getLabelNumber(r.text, /sodium[^\d]{0,12}(\d+(?:[.,]\d+)?)/i),
-                        sat: labelNutrition['saturated-fat_100g'] || getLabelNumber(r.text, /saturated\s+fat[^\d]{0,12}(\d+(?:[.,]\d+)?)/i),
-                        source: product ? 'Retrieved from Open Food Facts and uploaded label' : 'Extracted from uploaded product label'
-                    };
-
-                    if(imgRes) {
-                        imgRes.style.display = 'block';
-                        imgRes.style.background = '#f0fdf4';
-                        imgRes.style.border = '2px solid #16a34a';
-                        if (labelDetails.name || labelDetails.ingredients || product) {
-                            imgRes.innerHTML = '<strong style="color:#15803d;">✅ Information detected from label — Please review and edit extracted information before running analysis:</strong>' + (labelDetails.name ? '<br>📦 Product: <strong>' + escapeHtml(labelDetails.name) + '</strong>' : '') + (labelDetails.category ? '<br>🏷️ Category: <strong>' + escapeHtml(labelDetails.category) + '</strong>' : '') + (labelDetails.ingredients ? '<br>📝 Ingredients: ' + escapeHtml(labelDetails.ingredients) : '') + (product ? '<br>🌐 Additional information matched with Open Food Facts' : '') + '<br><small style="color:#4b5563;">You can make corrections in the form below before performing safety checks.</small>';
-                        } else {
-                            imgRes.style.background = '#fffbeb';
-                            imgRes.style.borderColor = '#d97706';
-                            imgRes.innerHTML = '<strong style="color:#b45309;">⚠️ Text could not be read from this image</strong><br><small>No dummy product information was added. Upload a clear, front-facing label photo with visible product text.</small>';
-                        }
-                    }
-
-                    fillFormFromLabel(labelDetails);
-                    var range = tempRanges[detectedCategory];
-                    if (range) { if (el('t_min')) el('t_min').value = range[0]; if (el('t_max')) el('t_max').value = range[1]; }
-                    if (el('p_name') && !labelDetails.name) el('p_name').focus();
-
-                }).catch(function (err) {
-                    console.error('Label OCR failed', err);
-                    var imgRes = el('imageResult');
-                    if (imgRes) {
-                        imgRes.style.display = 'block';
-                        imgRes.style.background = '#f0fdf4';
-                        imgRes.style.border = '2px solid #16a34a';
-                        imgRes.innerHTML = '<strong style="color:#b45309;">⚠️ Text could not be read from this image</strong><br><small>No dummy product information was added. Upload a clear, front-facing label photo with visible product text.</small>';
-                    }
-                });
-            };
-            reader.readAsDataURL(file);
-        });
-    }
+    // Label OCR is handled exclusively by Gemini Vision via labelAuditorClient.js
 // ============================================================
 //  BARCODE SCANNER - Camera + Upload + Manual + API
 // ============================================================
@@ -1739,7 +1546,7 @@ function fetchProductFromAPI(barcode) {
             
             resultDiv.innerHTML = html;
 
-            // Store product data securely in a global object
+            // Store product data securely in a global object & normalized barcodeData
             window.lastBarcodeProduct = {
                 name: name,
                 category: ourCategory,
@@ -1752,6 +1559,34 @@ function fetchProductFromAPI(barcode) {
                 trans: trans || 0,
                 expDate: (expDateFormatted !== 'Data unavailable' ? expDateFormatted : '')
             };
+
+            window.latestBarcodeData = {
+                product_name: name !== 'Unknown Product' ? name : null,
+                brand: brand !== 'Unknown Brand' ? brand : null,
+                category: ourCategory,
+                ingredients: ingredients ? ingredients.split(/[,;]+/).map(function (s) { return s.trim(); }).filter(Boolean) : [],
+                additives: additives ? additives.split(/[,;]+/).map(function (s) { return s.trim(); }).filter(Boolean) : [],
+                allergens: allergens ? allergens.split(/[,;]+/).map(function (s) { return s.trim(); }).filter(Boolean) : [],
+                expiry_date: (expDateFormatted !== 'Data unavailable' ? expDateFormatted : null),
+                nutrition: {
+                    kcal: kcal !== '' ? Number(kcal) : null,
+                    sugar_g: sugar !== '' ? Number(sugar) : null,
+                    sodium_mg: sodium !== '' ? Number(sodium) * 1000 : null,
+                    saturated_fat_g: sat !== '' ? Number(sat) : null,
+                    trans_fat_g: trans !== '' ? Number(trans) : null
+                }
+            };
+
+            // Evaluate immediately through the unified auditEngine.js
+            if (typeof window.callUnifiedAuditAPI === 'function') {
+                window.callUnifiedAuditAPI({
+                    labelData: window.latestLabelData || null,
+                    barcodeData: window.latestBarcodeData,
+                    questionnairePenalty: window.latestQuestionnairePenalty || 0
+                }).catch(function (auditErr) {
+                    console.warn('Unified barcode audit failed:', auditErr);
+                });
+            }
 
             // Attach robust click listener without inline HTML string arguments
             var autoFillBtn = el('autoFillBarcodeBtn');
@@ -1888,16 +1723,58 @@ window.autoFillFromBarcode = function(pData, category, ingredients, origin, kcal
     }
 };
 
-// --- CAMERA SCANNING ---
+// --- BARCODE VALIDATION & CAMERA SCANNING ---
+var quaggaDetectedBound = false;
+var cameraReadCounts = {};
+
+function isValidEAN13(code) {
+    if (!/^\d{13}$/.test(code)) return false;
+    var sum = 0;
+    for (var i = 0; i < 12; i++) {
+        sum += parseInt(code.charAt(i), 10) * (i % 2 === 0 ? 1 : 3);
+    }
+    var checkDigit = (10 - (sum % 10)) % 10;
+    return checkDigit === parseInt(code.charAt(12), 10);
+}
+
+function isValidBarcodeFormat(code) {
+    if (!code || !/^\d{8,14}$/.test(code)) return false;
+    if (code.length === 13) return isValidEAN13(code);
+    return true;
+}
+
+function handleQuaggaDetection(result) {
+    if (!cameraRunning || !result || !result.codeResult || !result.codeResult.code) return;
+    var barcode = String(result.codeResult.code).trim();
+    if (!isValidBarcodeFormat(barcode)) return;
+
+    cameraReadCounts[barcode] = (cameraReadCounts[barcode] || 0) + 1;
+    if (cameraReadCounts[barcode] < 3) return;
+
+    cameraReadCounts = {};
+    stopCameraScan();
+
+    var resultDiv = el('barcodeResult');
+    if (resultDiv) {
+        resultDiv.style.display = 'block';
+        resultDiv.innerHTML = '<div style="padding:15px; background:#dbeafe; border-radius:8px; text-align:center;">✅ Barcode Verified (3 reads): <strong style="font-size:1.2rem; color:#1e40af;">' + escapeHtml(barcode) + '</strong><br>Format: ' + escapeHtml(result.codeResult.format || '') + '</div>';
+    }
+
+    setTimeout(function() {
+        fetchProductFromAPI(barcode);
+    }, 300);
+}
+
 function startCameraScan() {
     if (cameraRunning) return;
-    
+    cameraReadCounts = {};
+
     var container = el('cameraContainer');
     var view = el('cameraView');
     if (!container || !view) return;
-    
+
     container.style.display = 'block';
-    
+
     Quagga.init({
         inputStream: {
             name: "Live",
@@ -1926,55 +1803,41 @@ function startCameraScan() {
         if (err) {
             console.error("Camera Error:", err);
             container.style.display = 'none';
-            
-            // Fallback message
+
             var resultDiv = el('barcodeResult');
             if (resultDiv) {
                 resultDiv.style.display = 'block';
-                resultDiv.innerHTML = '<div style="padding:15px; background:#fffbeb; border:2px solid #f59e0b; border-radius:8px; color:#92400e; text-align:center;"><strong>📷 Camera not available</strong><br><small>Error: ' + err.message + '</small><br><br><strong>Alternatives:</strong><br>• Upload barcode image<br>• Type barcode number manually</div>';
+                resultDiv.innerHTML = '<div style="padding:15px; background:#fffbeb; border:2px solid #f59e0b; border-radius:8px; color:#92400e; text-align:center;"><strong>📷 Camera not available</strong><br><small>Error: ' + escapeHtml(err.message) + '</small><br><br><strong>Alternatives:</strong><br>• Upload barcode image<br>• Type barcode number manually<br>• Upload food label</div>';
             }
             return;
         }
-        
+
         cameraRunning = true;
         Quagga.start();
     });
-    
-    // When barcode detected
-    Quagga.onDetected(function(result) {
-        if (result.codeResult && result.codeResult.code) {
-            var barcode = result.codeResult.code;
-            
-            // Stop camera
-            stopCameraScan();
-            
-            // Show what we found
-            var resultDiv = el('barcodeResult');
-            if (resultDiv) {
-                resultDiv.style.display = 'block';
-                resultDiv.innerHTML = '<div style="padding:15px; background:#dbeafe; border-radius:8px; text-align:center;">✅ Barcode Detected: <strong style="font-size:1.2rem; color:#1e40af;">' + barcode + '</strong><br>Format: ' + result.codeResult.format + '</div>';
-            }
-            
-            // Fetch product data
-            setTimeout(function() {
-                fetchProductFromAPI(barcode);
-            }, 500);
-        }
-    });
+
+    if (!quaggaDetectedBound) {
+        Quagga.onDetected(handleQuaggaDetection);
+        quaggaDetectedBound = true;
+    }
 }
 
 function stopCameraScan() {
     if (!cameraRunning) return;
-    Quagga.stop();
+    try { Quagga.stop(); } catch (_) {}
     cameraRunning = false;
-    
+    cameraReadCounts = {};
+
     var container = el('cameraContainer');
     if (container) container.style.display = 'none';
 }
+window.stopCameraScan = stopCameraScan;
+window.fetchProductFromAPI = fetchProductFromAPI;
 
 
 // --- IMAGE FILE BARCODE SCAN ---
 function scanBarcodeFromFile(file) {
+    stopCameraScan();
     if (!file) return;
     
     var resultDiv = el('barcodeResult');
@@ -1996,14 +1859,20 @@ function scanBarcodeFromFile(file) {
         }, function(result) {
             if (result && result.codeResult && result.codeResult.code) {
                 var barcode = result.codeResult.code;
+                if (!isValidBarcodeFormat(barcode)) {
+                    if (resultDiv) {
+                        resultDiv.innerHTML = '<div style="padding:15px; background:#fef2f2; border:2px solid #dc2626; border-radius:8px; color:#b91c1c; text-align:center;"><strong>Invalid EAN-13 Check Digit</strong><br><small>Decoded "' + escapeHtml(barcode) + '" failed check-digit validation.</small></div>';
+                    }
+                    return;
+                }
                 
                 if (resultDiv) {
-                    resultDiv.innerHTML = '<div style="padding:15px; background:#dbeafe; border-radius:8px; text-align:center;">✅ Barcode Found: <strong style="font-size:1.2rem; color:#1e40af;">' + barcode + '</strong><br>Format: ' + result.codeResult.format + '</div>';
+                    resultDiv.innerHTML = '<div style="padding:15px; background:#dbeafe; border-radius:8px; text-align:center;">✅ Barcode Found: <strong style="font-size:1.2rem; color:#1e40af;">' + escapeHtml(barcode) + '</strong><br>Format: ' + escapeHtml(result.codeResult.format || '') + '</div>';
                 }
                 
                 setTimeout(function() {
                     fetchProductFromAPI(barcode);
-                }, 500);
+                }, 300);
             } else {
                 if (resultDiv) {
                     resultDiv.innerHTML = '<div style="padding:15px; background:#fef2f2; border:2px solid #dc2626; border-radius:8px; color:#b91c1c; text-align:center;"><strong>âŒ No Barcode Found</strong><br><small>Make sure the barcode is clear and centered in the image.</small><br><br>Supported: EAN-13, EAN-8, UPC-A, UPC-E, Code-128, Code-39</div>';
@@ -2030,24 +1899,29 @@ if (el('stopCameraBtn')) {
 }
 
 if (el('barcodeFileInput')) {
+    el('barcodeFileInput').addEventListener('click', stopCameraScan);
     el('barcodeFileInput').addEventListener('change', function(e) {
+        stopCameraScan();
         var file = e.target.files[0];
         if (file) scanBarcodeFromFile(file);
-        // Reset so same file can be scanned again
         this.value = '';
     });
 }
 
+if (el('manualBarcode')) {
+    el('manualBarcode').addEventListener('focus', stopCameraScan);
+}
+
 if (el('lookupBarcodeBtn')) {
     el('lookupBarcodeBtn').addEventListener('click', async function() {
+        stopCameraScan();
         var barcode = el('manualBarcode') ? el('manualBarcode').value.trim() : '';
         if (!barcode) {
             showToast("Please enter a barcode number", "warning");
             return;
         }
-        // Validate - should be 8, 12, or 13 digits
-        if (!/^\d{8,14}$/.test(barcode)) {
-            showToast("Invalid barcode format. Expected 8-14 digits (EAN-8, EAN-13, UPC-A)", "error");
+        if (!isValidBarcodeFormat(barcode)) {
+            showToast("Invalid barcode or EAN-13 check digit. Expected valid 8-14 digits.", "error");
             return;
         }
         var btn = el('lookupBarcodeBtn');
@@ -3404,7 +3278,7 @@ if(el('adulterant_test')) {
     }
     window.collectProxyAnswers = collectProxyAnswers;
 
-    function submitConsumerSafetyCheck(category) {
+    async function submitConsumerSafetyCheck(category) {
         if (!category || typeof category !== 'string') {
             var catEl = el('p_cat');
             category = catEl ? catEl.value : 'Packaged Snack';
@@ -3422,12 +3296,27 @@ if(el('adulterant_test')) {
 
         var btn = el('submitProxyCheck');
         setButtonLoading(btn, true, 'Evaluating...');
-        showToast('Evaluating consumer safety screening...', 'info', 2000);
+        showToast('Applying consumer observation penalty to Safety Auditor...', 'info', 2000);
         try {
-        var result = computeProxyRiskScore(category, collected.answers);
-        displayConsumerResultCard(category, result);
-        showToast('Consumer Safety Screening completed: ' + result.verdict, result.verdict.includes('High') ? 'error' : (result.verdict.includes('Moderate') ? 'warning' : 'success'));
-        return result;
+            var proxyResult = computeProxyRiskScore(category, collected.answers);
+            // Questionnaire answers may ONLY lower the score, never create a separate verdict
+            var penalty = Math.max(0, Math.min(40, Math.round(proxyResult.score || 0)));
+            window.latestQuestionnairePenalty = penalty;
+
+            var manualData = buildManualDataFromForm();
+            var apiResp = await callUnifiedAuditAPI({
+                labelData: window.latestLabelData || null,
+                barcodeData: window.latestBarcodeData || null,
+                manualData: manualData,
+                questionnairePenalty: penalty
+            });
+
+            var cardDiv = el('consumerResultCard');
+            if (cardDiv) cardDiv.style.display = 'none';
+
+            var verdictLabel = apiResp && apiResp.audit ? apiResp.audit.verdict : 'Updated';
+            showToast('Auditor updated with observation penalty (-' + penalty + '): ' + verdictLabel, penalty > 20 ? 'warning' : 'success');
+            return apiResp ? apiResp.audit : proxyResult;
         } catch (err) {
             showToast('Consumer safety check failed: ' + (err.message || err), 'error');
         } finally {

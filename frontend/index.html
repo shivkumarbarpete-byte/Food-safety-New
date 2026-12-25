@@ -17,9 +17,7 @@
   <!-- TensorFlow.js removed: ML logic is now handled by the Python FastAPI backend -->
   <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
   <!-- Barcode Scanner Library -->
-<script src="https://cdn.jsdelivr.net/npm/@ericblade/quagga2/dist/quagga.min.js"></script>
-  <!-- OCR for product-label text extraction -->
-  <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@ericblade/quagga2/dist/quagga.min.js"></script>
 
   <!-- Shared backend base URL — change this one line for any deployment -->
   <script>
@@ -246,33 +244,71 @@
         <span id="modeDesc">Consumer Mode — Barcode scanning, nutrition analysis &amp; observable safety questionnaire. No lab instruments required.</span>
       </div>
 
-       <!-- ========== BARCODE SCANNER SECTION ========== -->
+       <!-- ========== UNIFIED SCAN PRODUCT SECTION ========== -->
 <div class="card" id="barcode-card" style="margin-bottom: 20px;">
-    <h3><i class="fas fa-barcode"></i> Barcode Scanner</h3>
-    <p style="font-size:0.85rem; color:#6b7280; margin-bottom:15px;">Scan barcode from camera or upload image to fetch verified product details from Open Food Facts.</p>
-    
-    <div style="display:flex; gap:10px; flex-wrap:wrap; margin-bottom:15px;">
-        <!-- Camera Scan Button -->
-        <button id="startCameraBtn" class="btn" style="background:#16a34a; color:white;">
-            <i class="fas fa-camera"></i> Camera Scan
-        </button>
-        
-        <!-- Upload Image Button -->
-        <label class="btn" style="background:#2563eb; color:white; cursor:pointer;">
-            <i class="fas fa-upload"></i> Upload Barcode Image
-            <input type="file" id="barcodeFileInput" accept="image/*" style="display:none;">
-        </label>
-        
-        <!-- Manual Enter -->
-        <input type="text" id="manualBarcode" placeholder="Or type barcode number (EAN-13)" 
-               style="flex:1; min-width:200px; padding:10px 15px; border:2px solid #e5e7eb; border-radius:8px; font-size:0.95rem;">
-        <button id="lookupBarcodeBtn" class="btn" style="background:#f59e0b; color:white;">
-            <i class="fas fa-search"></i> Lookup
-        </button>
+    <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom: 12px; border-bottom: 1px solid #f1f5f9; padding-bottom: 10px; flex-wrap: wrap; gap: 8px;">
+        <div>
+            <h3 style="margin:0; font-size:1.2rem; color:#0f172a; display:flex; align-items:center; gap:8px;">
+                <i class="fas fa-shield-alt" style="color:#2563eb;"></i> Scan Product
+            </h3>
+            <p style="font-size:0.85rem; color:#6b7280; margin:4px 0 0 0;">Choose any scan method below. All paths are evaluated by the unified Smart Food Label &amp; Regulatory Safety Auditor.</p>
+        </div>
+        <span id="labelAuditorStatusBadge" style="font-size:0.75rem; background:#f1f5f9; color:#475569; padding:4px 10px; border-radius:20px; font-weight:600;">Auditor Ready</span>
     </div>
-    
+
+    <!-- 4 Options Side by Side (Stacked on Mobile) -->
+    <div class="scan-options-grid">
+        <!-- Option 1: Camera Scan -->
+        <div class="scan-option-box">
+            <div class="scan-option-title"><i class="fas fa-camera" style="color:#16a34a;"></i> Camera Scan</div>
+            <p class="scan-option-desc">Live EAN-13 / UPC barcode reader</p>
+            <button id="startCameraBtn" type="button" class="btn" style="background:#16a34a; color:white; width:100%;">
+                <i class="fas fa-camera"></i> Start Camera
+            </button>
+        </div>
+
+        <!-- Option 2: Barcode Image -->
+        <div class="scan-option-box">
+            <div class="scan-option-title"><i class="fas fa-barcode" style="color:#2563eb;"></i> Barcode Image</div>
+            <p class="scan-option-desc">Upload a photo of the barcode</p>
+            <label class="btn" style="background:#2563eb; color:white; cursor:pointer; width:100%; text-align:center; display:inline-block;">
+                <i class="fas fa-upload"></i> Upload Barcode
+                <input type="file" id="barcodeFileInput" accept="image/*" style="display:none;">
+            </label>
+        </div>
+
+        <!-- Option 3: EAN-13 Number -->
+        <div class="scan-option-box">
+            <div class="scan-option-title"><i class="fas fa-keyboard" style="color:#f59e0b;"></i> EAN-13 Number</div>
+            <p class="scan-option-desc">Type barcode digits manually</p>
+            <div style="display:flex; gap:6px;">
+                <input type="text" id="manualBarcode" placeholder="EAN-13 digits" style="flex:1; min-width:0; padding:8px 10px; border:2px solid #e5e7eb; border-radius:8px; font-size:0.9rem;">
+                <button id="lookupBarcodeBtn" type="button" class="btn" style="background:#f59e0b; color:white; padding:8px 12px;">
+                    <i class="fas fa-search"></i>
+                </button>
+            </div>
+        </div>
+
+        <!-- Option 4: Label Upload (Recommended) -->
+        <div class="scan-option-box scan-option-recommended">
+            <div style="display:flex; justify-content:space-between; align-items:center; gap:6px;">
+                <div class="scan-option-title"><i class="fas fa-file-invoice" style="color:#2563eb;"></i> Label Upload</div>
+                <span class="recommended-pill">Recommended</span>
+            </div>
+            <div id="labelDropZone" style="border: 2px dashed #2563eb; border-radius: 8px; padding: 10px; text-align: center; background: #eff6ff; cursor: pointer; transition: all 0.2s ease; margin-top: 6px;">
+                <i class="fas fa-cloud-upload-alt" style="font-size: 1.4rem; color: #2563eb;"></i>
+                <div style="font-size: 0.82rem; font-weight: 600; color: #1e293b;">Click or drop back-label photo</div>
+                <div style="font-size: 0.72rem; color: #64748b;">PNG, JPG, WebP (max 10MB)</div>
+                <input type="file" class="form-control" id="labelImage" accept="image/*" style="display: none;">
+            </div>
+            <div id="imagePreview" style="margin-top: 8px; display: none; text-align: center;">
+                <img id="labelImgElement" src="" alt="Label Preview" style="max-width: 100%; max-height: 120px; border-radius: 6px; border: 1px solid #cbd5e1; object-fit: contain;">
+            </div>
+        </div>
+    </div>
+
     <!-- Camera View (hidden by default) -->
-    <div id="cameraContainer" style="display:none; position:relative; margin-bottom:15px;">
+    <div id="cameraContainer" style="display:none; position:relative; margin-top:15px; margin-bottom:15px;">
         <div id="cameraView" style="width:100%; height:350px; border:3px solid #16a34a; border-radius:10px; overflow:hidden; position:relative; background:#000;">
             <!-- Quagga will render here -->
         </div>
@@ -280,22 +316,69 @@
             <div style="width:250px; height:80px; border:3px solid #16a34a; border-radius:8px; box-shadow:0 0 0 9999px rgba(0,0,0,0.4);"></div>
         </div>
         <div style="text-align:center; margin-top:8px;">
-            <button id="stopCameraBtn" class="btn" style="background:#dc2626; color:white;">
+            <button id="stopCameraBtn" type="button" class="btn" style="background:#dc2626; color:white;">
                 <i class="fas fa-stop"></i> Stop Camera
             </button>
         </div>
         <p style="text-align:center; font-size:0.8rem; color:#16a34a; margin-top:5px;">
-            📷 Point barcode inside the green frame
+            📷 Hold barcode steady inside the green frame (requires 3 matching reads)
         </p>
     </div>
-    
-    <!-- Result Area -->
-    <div id="barcodeResult" style="display:none;"></div>
+
+    <!-- Barcode Status / Error Area -->
+    <div id="barcodeResult" style="display:none; margin-top:12px;"></div>
+
+    <!-- ONE Shared Auditor Result Dashboard for all 4 options -->
+    <div id="sharedAuditorWrapper" style="margin-top: 18px;">
+        <div id="labelAuditLoading" style="display: none; padding: 20px; text-align: center; background: #f8fafc; border-radius: 8px;">
+            <i class="fas fa-spinner fa-spin" style="font-size: 1.8rem; color: #2563eb; margin-bottom: 8px;"></i>
+            <div style="font-weight: 600; color: #1e293b;">Auditing product data &amp; cross-referencing FSSAI/FDA database...</div>
+        </div>
+
+        <div id="labelAuditPlaceholder" style="padding: 20px; text-align: center; color: #94a3b8; background: #f8fafc; border-radius: 8px; border: 1px dashed #e2e8f0;">
+            <i class="fas fa-search" style="font-size: 1.8rem; margin-bottom: 6px; opacity: 0.6;"></i>
+            <div>Scan a barcode or upload a food label to view the unified Regulatory Safety Audit.</div>
+        </div>
+
+        <div id="labelAuditDashboard" style="display: none;">
+            <div id="auditVerdictBanner" style="padding: 14px 18px; border-radius: 10px; margin-bottom: 14px; display: flex; justify-content: space-between; align-items: center;">
+                <div>
+                    <div id="auditVerdictText" style="font-size: 1.1rem; font-weight: 700;">Safe / Compliant</div>
+                    <div id="auditExpiryTag" style="font-size: 0.85rem; margin-top: 2px;">Valid</div>
+                </div>
+                <div style="text-align: right;">
+                    <div id="auditScoreValue" style="font-size: 1.5rem; font-weight: 800;">--/100</div>
+                    <small style="text-transform: uppercase; letter-spacing: 0.5px; font-weight: 600;">Safety Index</small>
+                </div>
+            </div>
+
+            <div style="background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 10px 14px; margin-bottom: 12px; display: flex; justify-content: space-between; flex-wrap: wrap; gap: 8px; font-size: 0.85rem;">
+                <div><i class="fas fa-calendar-alt" style="color: #64748b;"></i> <strong>MFG:</strong> <span id="auditMfgDate">--</span></div>
+                <div><i class="fas fa-hourglass-half" style="color: #64748b;"></i> <strong>EXP / Best Before:</strong> <span id="auditExpDate">--</span></div>
+                <div><i class="fas fa-clock" style="color: #64748b;"></i> <strong>Shelf Life:</strong> <span id="auditShelfLife">--</span></div>
+            </div>
+
+            <div style="margin-bottom: 12px;">
+                <strong style="font-size: 0.85rem; color: #334155;"><i class="fas fa-flask"></i> Additives &amp; Preservatives Detected:</strong>
+                <div id="auditAdditivesBadges" style="margin-top: 6px; display: flex; gap: 6px; flex-wrap: wrap;"></div>
+            </div>
+
+            <div style="margin-bottom: 12px;">
+                <strong style="font-size: 0.85rem; color: #334155;"><i class="fas fa-exclamation-triangle"></i> Allergen Warnings:</strong>
+                <div id="auditAllergensBadges" style="margin-top: 6px; display: flex; gap: 6px; flex-wrap: wrap;"></div>
+            </div>
+
+            <div id="auditFlagsContainer" style="background: #f8fafc; border-radius: 8px; padding: 10px 14px; font-size: 0.8rem; border-left: 3px solid #2563eb;">
+                <strong style="color: #1e293b;">Regulatory Audit Notes:</strong>
+                <ul id="auditFlagsList" style="margin: 4px 0 0 16px; padding: 0; color: #475569;"></ul>
+            </div>
+        </div>
+    </div>
 
     <!-- ========== CONSUMER PROXY QUESTIONNAIRE ========== -->
-    <div id="proxyQuestionnaireSection" style="display:none;"></div>
+    <div id="proxyQuestionnaireSection" style="display:none; margin-top: 16px;"></div>
 
-    <!-- ========== CONSUMER SAFETY RESULT CARD ========== -->
+    <!-- ========== CONSUMER SAFETY RESULT CARD (Legacy hidden container) ========== -->
     <div id="consumerResultCard" style="display:none;"></div>
 </div>
       <div class="section-title">
@@ -488,91 +571,6 @@
               <!-- Interactive Predict Container -->
               <div id="customPredictContainer" style="display:none; margin-top:18px; padding-top:16px; border-top:1px dashed #cbd5e1;"></div>
             </div>
-          </div>
-          <!-- Smart Food Label & Regulatory Safety Auditor Dashboard -->
-          <div class="card mt-20" id="label-ocr-card" style="border: 1px solid #e2e8f0; border-radius: 12px; padding: 20px; background: #ffffff; box-shadow: 0 4px 6px -1px rgba(0,0,0,0.05); margin-bottom: 24px;">
-            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom: 12px; border-bottom: 1px solid #f1f5f9; padding-bottom: 10px;">
-              <div>
-                <h3 style="margin:0; font-size:1.15rem; color:#0f172a; display:flex; align-items:center; gap:8px;">
-                  <i class="fas fa-file-invoice" style="color:#2563eb;"></i> Smart Food Label &amp; Regulatory Safety Auditor
-                </h3>
-                <small style="color:#64748b;">OCR-powered parsing for Expiry, Harmful Additives (INS/E-numbers), and Allergen compliance (FSSAI/FDA)</small>
-              </div>
-              <span id="labelAuditorStatusBadge" style="font-size:0.75rem; background:#f1f5f9; color:#475569; padding:4px 10px; border-radius:20px; font-weight:600;">Auditor Ready</span>
-            </div>
-
-            <div class="row" style="display: flex; gap: 20px; flex-wrap: wrap;">
-              <!-- Left: Upload & Preview Card -->
-              <div style="flex: 1; min-width: 280px;">
-                <label class="form-label" style="font-weight:600;"><i class="fas fa-camera"></i> Upload Food Label / Nutrition Table Photo</label>
-                <div id="labelDropZone" style="border: 2px dashed #94a3b8; border-radius: 10px; padding: 20px; text-align: center; background: #f8fafc; cursor: pointer; transition: all 0.2s ease;">
-                  <i class="fas fa-cloud-upload-alt" style="font-size: 2.2rem; color: #2563eb; margin-bottom: 8px;"></i>
-                  <div style="font-size: 0.95rem; font-weight: 600; color: #1e293b;">Click to upload or drag &amp; drop</div>
-                  <div style="font-size: 0.8rem; color: #64748b; margin-top: 4px;">PNG, JPG, or WebP (max 10MB)</div>
-                  <input type="file" class="form-control" id="labelImage" accept="image/*" style="display: none;">
-                </div>
-                <div id="imagePreview" style="margin-top: 12px; display: none;">
-                  <img id="labelImgElement" src="" alt="Label Preview" style="max-width: 100%; max-height: 220px; border-radius: 8px; border: 1px solid #cbd5e1; object-fit: contain;">
-                </div>
-              </div>
-
-              <!-- Right: Dynamic Regulatory Scorecard -->
-              <div style="flex: 1.3; min-width: 320px;">
-                <!-- Audit Progress / Spinner -->
-                <div id="labelAuditLoading" style="display: none; padding: 20px; text-align: center; background: #f8fafc; border-radius: 8px;">
-                  <i class="fas fa-spinner fa-spin" style="font-size: 1.8rem; color: #2563eb; margin-bottom: 8px;"></i>
-                  <div style="font-weight: 600; color: #1e293b;">Auditing label text &amp; cross-referencing FSSAI/FDA database...</div>
-                </div>
-
-                <!-- Empty Placeholder -->
-                <div id="labelAuditPlaceholder" style="padding: 24px; text-align: center; color: #94a3b8; background: #f8fafc; border-radius: 8px; border: 1px dashed #e2e8f0;">
-                  <i class="fas fa-search" style="font-size: 2rem; margin-bottom: 8px; opacity: 0.6;"></i>
-                  <div>Upload a packaged food label to inspect expiry, shelf life, and additive safety.</div>
-                </div>
-
-                <!-- Audit Results Container -->
-                <div id="labelAuditDashboard" style="display: none;">
-                  <!-- Safety Score Meter & Verdict Banner -->
-                  <div id="auditVerdictBanner" style="padding: 14px 18px; border-radius: 10px; margin-bottom: 14px; display: flex; justify-content: space-between; align-items: center;">
-                    <div>
-                      <div id="auditVerdictText" style="font-size: 1.1rem; font-weight: 700;">Safe / Compliant</div>
-                      <div id="auditExpiryTag" style="font-size: 0.85rem; margin-top: 2px;">Valid: 120 days remaining</div>
-                    </div>
-                    <div style="text-align: right;">
-                      <div id="auditScoreValue" style="font-size: 1.5rem; font-weight: 800;">90/100</div>
-                      <small style="text-transform: uppercase; letter-spacing: 0.5px; font-weight: 600;">Safety Index</small>
-                    </div>
-                  </div>
-
-                  <!-- Date & Shelf Life Card -->
-                  <div style="background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 10px 14px; margin-bottom: 12px; display: flex; justify-content: space-between; font-size: 0.85rem;">
-                    <div><i class="fas fa-calendar-alt" style="color: #64748b;"></i> <strong>MFG:</strong> <span id="auditMfgDate">--</span></div>
-                    <div><i class="fas fa-hourglass-half" style="color: #64748b;"></i> <strong>EXP / Best Before:</strong> <span id="auditExpDate">--</span></div>
-                    <div><i class="fas fa-clock" style="color: #64748b;"></i> <strong>Shelf Life:</strong> <span id="auditShelfLife">--</span></div>
-                  </div>
-
-                  <!-- Categorized Badges: Additives & Allergens -->
-                  <div style="margin-bottom: 12px;">
-                    <strong style="font-size: 0.85rem; color: #334155;"><i class="fas fa-flask"></i> Additives &amp; Preservatives Detected:</strong>
-                    <div id="auditAdditivesBadges" style="margin-top: 6px; display: flex; gap: 6px; flex-wrap: wrap;"></div>
-                  </div>
-
-                  <div style="margin-bottom: 12px;">
-                    <strong style="font-size: 0.85rem; color: #334155;"><i class="fas fa-exclamation-triangle"></i> Allergen Warnings:</strong>
-                    <div id="auditAllergensBadges" style="margin-top: 6px; display: flex; gap: 6px; flex-wrap: wrap;"></div>
-                  </div>
-
-                  <!-- Regulatory Flags & Notes -->
-                  <div id="auditFlagsContainer" style="background: #f8fafc; border-radius: 8px; padding: 10px 14px; font-size: 0.8rem; border-left: 3px solid #2563eb;">
-                    <strong style="color: #1e293b;">Regulatory Audit Notes:</strong>
-                    <ul id="auditFlagsList" style="margin: 4px 0 0 16px; padding: 0; color: #475569;"></ul>
-                  </div>
-                </div>
-              </div>
-            </div>
-
-            <!-- Hidden compatibility box for existing legacy scripts -->
-            <div id="imageResult" style="display: none;"></div>
           </div>
           
           <div class="btn-group">
@@ -1331,7 +1329,7 @@
             <span style="background: rgba(255,255,255,0.1); padding: 3px 8px; border-radius: 4px; font-size: 0.75rem;">Express</span>
             <span style="background: rgba(255,255,255,0.1); padding: 3px 8px; border-radius: 4px; font-size: 0.75rem;">MongoDB</span>
             <span style="background: rgba(255,255,255,0.1); padding: 3px 8px; border-radius: 4px; font-size: 0.75rem;">OpenCV</span>
-            <span style="background: rgba(255,255,255,0.1); padding: 3px 8px; border-radius: 4px; font-size: 0.75rem;">Tesseract OCR</span>
+            <span style="background: rgba(255,255,255,0.1); padding: 3px 8px; border-radius: 4px; font-size: 0.75rem;">Gemini Vision AI</span>
             <span style="background: rgba(255,255,255,0.1); padding: 3px 8px; border-radius: 4px; font-size: 0.75rem;">Docker</span>
           </div>
         </div>

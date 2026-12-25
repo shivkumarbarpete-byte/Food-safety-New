@@ -13,8 +13,3 @@ python-multipart>=0.0.9
 Pillow>=10.0.0
 torch>=2.0.0
 torchvision>=0.15.0
-
-# OCR & Regulatory Label Auditor dependencies
-pytesseract>=0.3.10
-python-dateutil>=2.8.2
-regex>=2023.10.3

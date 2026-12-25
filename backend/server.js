@@ -40,7 +40,6 @@ app.get('/', (req, res) => {
 app.use('/api/auth', require('./routes/authRoutes'));
 app.use('/api/reviews', require('./routes/reviewRoutes'));
 app.use('/api/ml', require('./routes/mlRoutes'));
-app.use('/api/safety', require('./routes/foodSafetyRoutes'));
 app.use('/api/v1', require('./routes/foodSafetyRoutes'));
 app.use('/api/products', require('./routes/productRoutes'));
 app.use('/api/user', require('./routes/userReportRoutes'));

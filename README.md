@@ -107,12 +107,13 @@ flowchart TD
 | `POST` | `/api/auth/login` | Public | Authenticate user and receive JWT bearer token |
 | `GET`  | `/api/auth/profile` | Bearer | Retrieve authenticated user profile and configured allergies |
 | `PUT`  | `/api/auth/preferences` | Bearer | Update user allergies, dietary preferences, or custom blocked items |
-| `POST` | `/api/safety/detect-spoilage` | Optional | Upload produce image for YOLOv8 freshness and spoilage verdict |
-| `POST` | `/api/safety/audit-label` | Optional | Upload packaged food label photo for Gemini AI OCR & safety audit |
-| `POST` | `/api/safety/check-allergens` | Optional | Cross-reference ingredient array with user allergen settings |
-| `POST` | `/api/safety/compliance/verify` | Optional | Run FSSAI compliance check + Recalls database cross-check |
-| `POST` | `/api/safety/check-recall` | Public | Check product/brand/batch against recalled items database |
-| `GET`  | `/api/safety/recalls` | Public | List all active statutory recall notices and bans |
+| `POST` | `/api/v1/audit` | Optional | Unified Safety Auditor (barcode, manual form, questionnaire, merged sources) |
+| `POST` | `/api/v1/detect-spoilage` | Optional | Upload produce image for YOLOv8 freshness and spoilage verdict |
+| `POST` | `/api/v1/audit-label` | Optional | Upload packaged food label photo for Gemini extraction + unified audit |
+| `POST` | `/api/v1/check-allergens` | Optional | Cross-reference ingredient array with user allergen settings |
+| `POST` | `/api/v1/compliance/verify` | Optional | Run FSSAI compliance check + Recalls database cross-check |
+| `POST` | `/api/v1/check-recall` | Public | Check product/brand/batch against recalled items database |
+| `GET`  | `/api/v1/recalls` | Public | List all active statutory recall notices and bans |
 | `POST` | `/api/products/alternatives` | Optional | Evaluate nutrition profile and fetch healthier substitutes |
 | `GET`  | `/api/products/catalog` | Public | Browse full catalog of certified clean-eating alternatives |
 | `GET`  | `/api/user/health-report` | Bearer | Calculate personalized 7-day Weekly Diet Risk Score & analytics |
