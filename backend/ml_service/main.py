@@ -30,7 +30,7 @@ from knn import predict_knn, predict_knn_batch
 from label_auditor import FoodLabelAuditor
 from models import run_linear_regression, run_logistic
 from spoilage_detector import SpoilageDetector
-from fssai_compliance import check_fssai_compliance, validate_fssai_license
+from fssai_compliance import check_fssai_compliance
 
 app = FastAPI(
     title="Food Safety ML & Vision Service",
@@ -170,6 +170,19 @@ def predict_custom(req: PredictCustomRequest):
 
 # --- YOLOv8 Computer Vision Endpoints ---
 
+ALLOWED_IMAGE_TYPES = {"image/jpeg", "image/png", "image/webp"}
+
+
+async def _read_validated_image(file: UploadFile) -> bytes:
+    """Validate uploaded image MIME type and return raw bytes."""
+    if file.content_type and file.content_type not in ALLOWED_IMAGE_TYPES:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Unsupported file type '{file.content_type}'. Please upload JPEG, PNG, or WebP.",
+        )
+    return await file.read()
+
+
 @app.post("/detect-freshness")
 @app.post("/api/v1/detect/image")
 async def detect_freshness_endpoint(file: UploadFile = File(...)):
@@ -181,14 +194,8 @@ async def detect_freshness_endpoint(file: UploadFile = File(...)):
       - safety_score (0-100)
       - annotated base64 JPEG image buffer
     """
-    allowed_types = ["image/jpeg", "image/png", "image/webp"]
-    if file.content_type and file.content_type not in allowed_types:
-        raise HTTPException(
-            status_code=400,
-            detail=f"Unsupported file type '{file.content_type}'. Please upload JPEG, PNG, or WebP.",
-        )
+    image_bytes = await _read_validated_image(file)
     try:
-        image_bytes = await file.read()
         analysis = freshness_detector.predict_image(
             image_bytes=image_bytes,
             render_annotated=True,
@@ -230,14 +237,8 @@ async def audit_label_endpoint(file: UploadFile = File(...)):
       - Detected Allergen declarations
       - Dynamic Regulatory Safety Index (0-100) & Actionable Verdict
     """
-    allowed_types = ["image/jpeg", "image/png", "image/webp"]
-    if file.content_type and file.content_type not in allowed_types:
-        raise HTTPException(
-            status_code=400,
-            detail=f"Unsupported file type '{file.content_type}'. Please upload an image file (JPEG, PNG, WebP).",
-        )
+    image_bytes = await _read_validated_image(file)
     try:
-        image_bytes = await file.read()
         audit_result = label_auditor.audit_label(image_bytes)
         return JSONResponse(content=audit_result, status_code=200)
     except Exception as e:
@@ -255,14 +256,8 @@ async def detect_spoilage_endpoint(file: UploadFile = File(...)):
       - Visual advice & storage recommendations
       - Annotated visualization
     """
-    allowed_types = ["image/jpeg", "image/png", "image/webp"]
-    if file.content_type and file.content_type not in allowed_types:
-        raise HTTPException(
-            status_code=400,
-            detail=f"Unsupported file type '{file.content_type}'. Please upload JPEG, PNG, or WebP.",
-        )
+    image_bytes = await _read_validated_image(file)
     try:
-        image_bytes = await file.read()
         report = spoilage_detector.analyze_spoilage(
             image_bytes=image_bytes,
             render_annotated=True,

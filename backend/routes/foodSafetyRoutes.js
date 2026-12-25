@@ -9,8 +9,8 @@ const FoodRecall = require('../models/FoodRecall');
 const { evaluatePersonalizedSafety } = require('../services/allergenDietaryEngine');
 const { checkProductRecall, seedInitialRecallsIfEmpty } = require('../services/recallService');
 const { logUserScan, generateWeeklyHealthReport } = require('../services/healthReportService');
-const { findHealthierAlternatives, evaluateNutritionalRisk } = require('../services/recommendationService');
-const { PYTHON_ML_URL, MLServiceError } = require('../ml/pythonClient');
+const { findHealthierAlternatives } = require('../services/recommendationService');
+const { PYTHON_ML_URL } = require('../ml/pythonClient');
 
 // Memory storage for file uploads
 const upload = multer({
