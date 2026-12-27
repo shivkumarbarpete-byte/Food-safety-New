@@ -61,18 +61,23 @@ CRITICAL RULES:
   "product_name": "string or null",
   "brand": "string or null",
   "barcode_number": "string of digits or null",
-  "manufacturing_date": "DD/MM/YYYY or null",
-  "expiry_date": "DD/MM/YYYY or null",
+  "manufacturer": "string or null",
+  "mrp": "string (e.g. '₹40' or '40.00') or null",
+  "net_quantity": "string (e.g. '100g', '500ml') or null",
+  "manufacturing_date": "DD/MM/YYYY or MM/YYYY or null",
+  "expiry_date": "DD/MM/YYYY or MM/YYYY or null",
   "ingredients": ["exact ingredient strings visibly printed, or [] if not visible"],
   "additives": ["INS/E-numbers visibly printed, or []"],
   "allergens": ["allergen declarations visibly printed, or []"],
   "fssai_license_number": "14-digit FSSAI number if visible, or null",
   "nutrition": {
     "kcal": null,
-    "sugar_g": null,
-    "sodium_mg": null,
+    "protein_g": null,
+    "fat_g": null,
     "saturated_fat_g": null,
-    "trans_fat_g": null
+    "trans_fat_g": null,
+    "sugar_g": null,
+    "sodium_mg": null
   }
 }`;
 
@@ -109,6 +114,9 @@ CRITICAL RULES:
       product_name: parsedData.product_name || null,
       brand: parsedData.brand || null,
       barcode_number: parsedData.barcode_number ? String(parsedData.barcode_number).replace(/\D/g, '') || null : null,
+      manufacturer: parsedData.manufacturer || null,
+      mrp: parsedData.mrp || null,
+      net_quantity: parsedData.net_quantity || null,
       manufacturing_date: parsedData.manufacturing_date || null,
       expiry_date: parsedData.expiry_date || null,
       ingredients: Array.isArray(parsedData.ingredients) ? parsedData.ingredients : [],
@@ -117,10 +125,12 @@ CRITICAL RULES:
       fssai_license_number: parsedData.fssai_license_number ? String(parsedData.fssai_license_number).replace(/\D/g, '') || null : null,
       nutrition: {
         kcal: nut.kcal !== undefined && nut.kcal !== null ? Number(nut.kcal) : null,
-        sugar_g: nut.sugar_g !== undefined && nut.sugar_g !== null ? Number(nut.sugar_g) : null,
-        sodium_mg: nut.sodium_mg !== undefined && nut.sodium_mg !== null ? Number(nut.sodium_mg) : null,
+        protein_g: nut.protein_g !== undefined && nut.protein_g !== null ? Number(nut.protein_g) : null,
+        fat_g: nut.fat_g !== undefined && nut.fat_g !== null ? Number(nut.fat_g) : null,
         saturated_fat_g: nut.saturated_fat_g !== undefined && nut.saturated_fat_g !== null ? Number(nut.saturated_fat_g) : null,
         trans_fat_g: nut.trans_fat_g !== undefined && nut.trans_fat_g !== null ? Number(nut.trans_fat_g) : null,
+        sugar_g: nut.sugar_g !== undefined && nut.sugar_g !== null ? Number(nut.sugar_g) : null,
+        sodium_mg: nut.sodium_mg !== undefined && nut.sodium_mg !== null ? Number(nut.sodium_mg) : null,
       },
     };
   } catch (err) {

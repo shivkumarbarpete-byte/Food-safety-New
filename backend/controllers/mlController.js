@@ -181,3 +181,43 @@ exports.predictCustom = async (req, res) => {
     sendError(res, error);
   }
 };
+
+// GET /api/ml/model/status
+exports.getModelStatus = async (req, res) => {
+  try {
+    const result = await callPython('GET', '/model/status');
+    res.status(200).json(result);
+  } catch (error) {
+    sendError(res, error);
+  }
+};
+
+// POST /api/ml/predict/quality
+exports.predictQuality = async (req, res) => {
+  try {
+    const result = await callPython('POST', '/predict/quality', { body: req.body || {} });
+    res.status(200).json(result);
+  } catch (error) {
+    sendError(res, error);
+  }
+};
+
+// POST /api/ml/predict/numerical
+exports.predictNumerical = async (req, res) => {
+  try {
+    const result = await callPython('POST', '/predict/numerical', { body: req.body || {} });
+    res.status(200).json(result);
+  } catch (error) {
+    sendError(res, error);
+  }
+};
+
+// POST /api/ml/detect/anomaly
+exports.detectAnomaly = async (req, res) => {
+  try {
+    const result = await callPython('POST', '/detect/anomaly', { body: req.body || {} });
+    res.status(200).json(result);
+  } catch (error) {
+    sendError(res, error);
+  }
+};

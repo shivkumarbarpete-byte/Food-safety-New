@@ -164,3 +164,99 @@ test('Questionnaire penalty only lowers score and never creates a separate verdi
   assert.equal(withPenalty.safety_score, 65);
   assert.equal(withPenalty.verdict, 'Caution');
 });
+
+test('Invalid dates (32/13/2026 or 15/2026) are flagged as invalid_expiry_date', () => {
+  const res1 = evaluateAudit({
+    labelData: {
+      product_name: 'Test Snack',
+      expiry_date: '32/13/2026',
+      ingredients: ['Corn', 'Salt'],
+    },
+    referenceNow: FIXED_NOW,
+  });
+  assert.equal(res1.dates.invalid_expiry_date, true);
+  assert.equal(res1.dates.shelf_life_status, 'Invalid Date Format');
+  assert.ok(res1.regulatory_flags.some(f => f.includes('Invalid expiry date format')));
+
+  const res2 = evaluateAudit({
+    labelData: {
+      product_name: 'Test Snack',
+      expiry_date: '15/2026',
+      ingredients: ['Corn', 'Salt'],
+    },
+    referenceNow: FIXED_NOW,
+  });
+  assert.equal(res2.dates.invalid_expiry_date, true);
+});
+
+test('MM/YYYY past expiry date is detected as Expired and Unsafe', () => {
+  const res = evaluateAudit({
+    labelData: {
+      product_name: 'Packaged Biscuit',
+      expiry_date: '11/2026', // expired before 2026-12-26
+      ingredients: ['Wheat Flour', 'Sugar'],
+    },
+    referenceNow: FIXED_NOW,
+  });
+  assert.equal(res.dates.is_expired, true);
+  assert.equal(res.verdict, 'Unsafe');
+});
+
+test('Allergen detection identifies Peanuts, Dairy, Gluten, Soy and includes disclaimer', () => {
+  const res = evaluateAudit({
+    labelData: {
+      product_name: 'Nutty Bar',
+      expiry_date: '12/2027',
+      ingredients: ['Wheat Flour', 'Peanuts', 'Milk Solids', 'Soy Lecithin'],
+    },
+    referenceNow: FIXED_NOW,
+  });
+  const groups = res.allergens.map(a => a.group);
+  assert.ok(groups.includes('Gluten'));
+  assert.ok(groups.includes('Peanuts'));
+  assert.ok(groups.includes('Dairy / Milk'));
+  assert.ok(groups.includes('Soy'));
+  assert.ok(res.disclaimers.allergen_disclaimer.includes('cannot identify every possible allergen'));
+});
+
+test('Missing nutrition values are marked Data unavailable and never treated as 0', () => {
+  const res = evaluateAudit({
+    barcodeData: {
+      product_name: 'Mystery Chips',
+      ingredients: ['Potatoes', 'Salt'],
+      nutrition: {},
+    },
+    referenceNow: FIXED_NOW,
+  });
+  assert.equal(res.nutrition_analysis.sugar.value, null);
+  assert.equal(res.nutrition_analysis.sugar.level, 'Data unavailable');
+  assert.equal(res.nutrition_analysis.sodium.value, null);
+  assert.equal(res.nutrition_analysis.sodium.level, 'Data unavailable');
+  assert.ok(res.missing_fields.includes('Nutrition Values'));
+});
+
+test('Provenance tracks label vs barcode vs manual per field and includes MRP, Net Qty, Manufacturer', () => {
+  const res = evaluateAudit({
+    labelData: {
+      product_name: 'Crunchy Oats',
+      mrp: '₹120',
+      net_quantity: '500g',
+      manufacturer: 'Healthy Foods Pvt Ltd',
+      ingredients: ['Oats', 'Honey'],
+    },
+    barcodeData: {
+      product_name: 'Crunchy Oats',
+      brand: 'OatCo',
+      nutrition: { kcal: 380, protein_g: 12, fat_g: 6, saturated_fat_g: 1, sugar_g: 4, sodium_mg: 50 },
+    },
+    referenceNow: FIXED_NOW,
+  });
+  assert.equal(res.mrp, '₹120');
+  assert.equal(res.net_quantity, '500g');
+  assert.equal(res.manufacturer, 'Healthy Foods Pvt Ltd');
+  assert.equal(res.field_sources.mrp, 'label');
+  assert.equal(res.field_sources.brand, 'barcode');
+  assert.equal(res.field_sources['nutrition.kcal'], 'barcode');
+  assert.equal(res.ingredient_categories[0].category, 'Base / Whole Ingredient');
+  assert.equal(res.ingredient_categories[1].category, 'Sweetener / Sugar');
+});

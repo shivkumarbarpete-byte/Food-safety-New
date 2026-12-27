@@ -278,6 +278,82 @@
         : (dates.exp_date ? `Expiry: ${dates.exp_date} (${dates.shelf_life_status})` : 'Expiry date not listed');
     }
 
+    // Source Provenance Bar (clearly distinguish API vs OCR/Label vs Manual)
+    const sourcesBar = document.getElementById('auditSourcesBar');
+    if (sourcesBar) {
+      const sourceLabels = { label: 'OCR / Label', barcode: 'Open Food Facts API', manual: 'Manual Entry' };
+      const srcs = audit.sources || [];
+      sourcesBar.innerHTML = srcs.length === 0
+        ? '<span style="background:#f1f5f9; color:#475569; padding:2px 8px; border-radius:999px;">Source: Pending</span>'
+        : srcs.map(s => `<span style="background:#e0f2fe; color:#0369a1; padding:2px 8px; border-radius:999px; font-weight:600;">Source: ${sourceLabels[s] || s}</span>`).join('');
+      if (audit.provisional) {
+        sourcesBar.innerHTML += '<span style="background:#fef3c7; color:#92400e; padding:2px 8px; border-radius:999px; font-weight:600;">Provisional — upload label to confirm</span>';
+      }
+    }
+
+    // Product Metadata Grid (Brand, Manufacturer, MRP, Net Qty, FSSAI)
+    const metaGrid = document.getElementById('auditMetadataGrid');
+    if (metaGrid) {
+      const fs = audit.field_sources || {};
+      const srcTag = (field) => fs[field] ? ` <small style="color:#0284c7;">(${fs[field]})</small>` : '';
+      const metaItems = [
+        { label: 'Brand', val: audit.brand, key: 'brand' },
+        { label: 'Manufacturer', val: audit.manufacturer, key: 'manufacturer' },
+        { label: 'MRP', val: audit.mrp, key: 'mrp' },
+        { label: 'Net Quantity', val: audit.net_quantity, key: 'net_quantity' },
+        { label: 'FSSAI License', val: audit.fssai_license_number, key: 'fssai_license_number' },
+      ];
+      metaGrid.innerHTML = metaItems.map(m => `
+        <div style="background:#f8fafc; border:1px solid #e2e8f0; border-radius:6px; padding:6px 10px;">
+          <div style="font-size:0.7rem; color:#64748b; font-weight:600;">${m.label}${srcTag(m.key)}</div>
+          <div style="font-weight:600; color:#0f172a;">${m.val || 'Data unavailable'}</div>
+        </div>
+      `).join('');
+    }
+
+    // Nutrition Analysis Cards (Energy, Protein, Total Fat, Saturated Fat, Sugar, Sodium)
+    const nutGrid = document.getElementById('auditNutritionGrid');
+    if (nutGrid && audit.nutrition_analysis) {
+      const na = audit.nutrition_analysis;
+      const cards = [na.energy, na.protein, na.total_fat, na.saturated_fat, na.sugar, na.sodium].filter(Boolean);
+      nutGrid.innerHTML = cards.map(c => {
+        const bg = c.level === 'High' ? '#fef2f2' : (c.level === 'Moderate' ? '#fffbeb' : (c.level === 'Data unavailable' ? '#f8fafc' : '#f0fdf4'));
+        const border = c.level === 'High' ? '#fca5a5' : (c.level === 'Moderate' ? '#fde68a' : '#e2e8f0');
+        const col = c.level === 'High' ? '#b91c1c' : (c.level === 'Moderate' ? '#b45309' : (c.level === 'Data unavailable' ? '#64748b' : '#15803d'));
+        return `
+          <div style="background:${bg}; border:1px solid ${border}; border-radius:6px; padding:8px 10px;">
+            <div style="font-size:0.72rem; color:#475569; font-weight:600;">${c.label}</div>
+            <div style="font-size:0.95rem; font-weight:700; color:${col};">${c.value !== null ? `${c.value} ${c.unit}` : 'Unavailable'}</div>
+            <div style="font-size:0.7rem; color:${col};">${c.level}</div>
+          </div>
+        `;
+      }).join('');
+    }
+
+    // Missing Info & Packaging Observations
+    const missingBox = document.getElementById('auditMissingBox');
+    if (missingBox) {
+      const parts = [];
+      if (audit.missing_fields && audit.missing_fields.length > 0) {
+        parts.push(`<strong>Missing Information (not assumed safe):</strong> ${audit.missing_fields.join(', ')}`);
+      }
+      if (audit.packaging_observations && audit.packaging_observations.length > 0) {
+        parts.push(`<strong>Packaging Observations:</strong> ${audit.packaging_observations.join(', ')}`);
+      }
+      if (parts.length > 0) {
+        missingBox.style.display = 'block';
+        missingBox.innerHTML = parts.join('<br>');
+      } else {
+        missingBox.style.display = 'none';
+      }
+    }
+
+    // Disclaimers
+    const discBox = document.getElementById('auditDisclaimerBox');
+    if (discBox && audit.disclaimers) {
+      discBox.innerHTML = `ℹ️ ${audit.disclaimers.certification_disclaimer} ${audit.disclaimers.allergen_disclaimer}`;
+    }
+
     if (additivesContainer) {
       const additives = audit.additives || [];
       additivesContainer.innerHTML = additives.length === 0

@@ -103,6 +103,7 @@ router.post('/audit', optionalAuth, async (req, res) => {
       barcodeData = null,
       manualData = null,
       questionnairePenalty = 0,
+      packagingObservations = [],
     } = req.body || {};
 
     const { activeUserId, userProfile } = await resolveUserProfile(req);
@@ -121,6 +122,7 @@ router.post('/audit', optionalAuth, async (req, res) => {
       barcodeData,
       manualData,
       questionnairePenalty,
+      packagingObservations,
       userProfile,
       recallResult,
     });

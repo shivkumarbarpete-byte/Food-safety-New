@@ -50,6 +50,33 @@ const optionalAuth = async (req, res, next) => {
   next();
 };
 
+// Role-based authorization middleware
+const requireRole = (...allowedRoles) => {
+  return (req, res, next) => {
+    const userRole = req.user && req.user.role ? req.user.role : 'consumer';
+    if (!allowedRoles.includes(userRole)) {
+      return res.status(403).json({
+        success: false,
+        message: `Access denied. Required role: ${allowedRoles.join(' or ')}.`,
+      });
+    }
+    next();
+  };
+};
+
+// Optional ESP32 / IoT device API key or authenticated technician middleware
+const protectDeviceOrLab = async (req, res, next) => {
+  const deviceKey = req.headers['x-device-key'];
+  const configuredKey = process.env.LAB_DEVICE_API_KEY || 'foodsafety-esp32-dev-key';
+  if (deviceKey && deviceKey === configuredKey) {
+    req.isHardwareDevice = true;
+    return next();
+  }
+  return protect(req, res, () => requireRole('lab_technician', 'admin')(req, res, next));
+};
+
 module.exports = protect;
 module.exports.protect = protect;
 module.exports.optionalAuth = optionalAuth;
+module.exports.requireRole = requireRole;
+module.exports.protectDeviceOrLab = protectDeviceOrLab;

@@ -11,7 +11,7 @@ const generateToken = (userId) => {
 // @route  POST /api/auth/signup
 exports.signup = async (req, res) => {
   try {
-    const { username, email, password, allergens, dietaryPreferences, customBlockedIngredients } = req.body;
+    const { username, email, password, role, allergens, dietaryPreferences, customBlockedIngredients } = req.body;
 
     // Basic validation
     if (!username || !email || !password) {
@@ -28,11 +28,13 @@ exports.signup = async (req, res) => {
     const salt = await bcrypt.genSalt(10);
     const hashedPassword = await bcrypt.hash(password, salt);
 
-    // Create user with optional allergy / dietary setup
+    // Create user with optional role, allergy / dietary setup
+    const assignedRole = ['consumer', 'lab_technician', 'admin'].includes(role) ? role : 'consumer';
     const user = await User.create({
       username,
       email,
       password: hashedPassword,
+      role: assignedRole,
       allergens: Array.isArray(allergens) ? allergens : [],
       dietaryPreferences: Array.isArray(dietaryPreferences) ? dietaryPreferences : [],
       customBlockedIngredients: Array.isArray(customBlockedIngredients) ? customBlockedIngredients : [],
@@ -48,6 +50,7 @@ exports.signup = async (req, res) => {
         id: user._id,
         username: user.username,
         email: user.email,
+        role: user.role,
         allergens: user.allergens,
         dietaryPreferences: user.dietaryPreferences,
         customBlockedIngredients: user.customBlockedIngredients,
@@ -91,6 +94,7 @@ exports.login = async (req, res) => {
         id: user._id,
         username: user.username,
         email: user.email,
+        role: user.role,
         allergens: user.allergens,
         dietaryPreferences: user.dietaryPreferences,
         customBlockedIngredients: user.customBlockedIngredients,

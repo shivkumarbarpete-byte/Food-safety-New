@@ -30,6 +30,7 @@ from knn import predict_knn, predict_knn_batch
 from models import run_linear_regression, run_logistic
 from spoilage_detector import SpoilageDetector
 from fssai_compliance import check_fssai_compliance
+from lab_ml_pipeline import LabMLService
 
 app = FastAPI(
     title="Food Safety ML & Vision Service",
@@ -58,6 +59,7 @@ spoilage_detector = SpoilageDetector(
     fallback_model="yolov8n.pt",
     conf_threshold=0.30,
 )
+lab_ml_service = LabMLService()
 
 
 class CategoryRequest(BaseModel):
@@ -276,3 +278,35 @@ def verify_compliance_endpoint(req: ComplianceVerifyRequest):
         return JSONResponse(status_code=200, content=report)
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Compliance check failed: {str(e)}")
+
+
+class LabMLInput(BaseModel):
+    category: str = "Dairy"
+    temperature: float | None = None
+    moisture: float | None = None
+    storage_days: float = 1.0
+    pH: float | None = None
+
+
+@app.get("/model/status")
+def model_status_endpoint():
+    """Returns ML model availability, version, provenance, and evaluation metrics."""
+    return lab_ml_service.get_status()
+
+
+@app.post("/predict/quality")
+def predict_quality_endpoint(req: LabMLInput):
+    """Random Forest quality pattern classification (advisory only)."""
+    return _call(lab_ml_service.predict_quality, req.model_dump())
+
+
+@app.post("/predict/numerical")
+def predict_numerical_endpoint(req: LabMLInput):
+    """Linear Regression numerical Risk_Score estimate (advisory only)."""
+    return _call(lab_ml_service.predict_numerical, req.model_dump())
+
+
+@app.post("/detect/anomaly")
+def detect_anomaly_endpoint(req: LabMLInput):
+    """Isolation Forest anomaly detection for unusual laboratory readings."""
+    return _call(lab_ml_service.detect_anomaly, req.model_dump())

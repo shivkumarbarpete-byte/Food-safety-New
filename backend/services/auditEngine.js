@@ -109,52 +109,123 @@ const ALLERGEN_REGISTRY = {
   Sulphites: ['sulphite', 'sulfite', 'metabisulphite', 'sulphur dioxide'],
 };
 
+const MONTH_NAMES = {
+  jan: 1, january: 1, feb: 2, february: 2, mar: 3, march: 3, apr: 4, april: 4,
+  may: 5, jun: 6, june: 6, jul: 7, july: 7, aug: 8, august: 8,
+  sep: 9, sept: 9, september: 9, oct: 10, october: 10, nov: 11, november: 11, dec: 12, december: 12,
+};
+
 /**
- * Parses DD/MM/YYYY, YYYY-MM-DD, or standard date string into Date object (UTC midnight).
+ * Parses DD/MM/YYYY, YYYY-MM-DD, MM/YYYY, MMM YYYY, or DD MMM YYYY with strict calendar validation.
+ * Returns { date: Date | null, invalid: boolean }.
  */
 function parseDateValue(dateStr) {
-  if (!dateStr || typeof dateStr !== 'string') return null;
+  if (!dateStr || typeof dateStr !== 'string') return { date: null, invalid: false };
   const trimmed = dateStr.trim();
-  if (!trimmed || trimmed.toLowerCase() === 'null' || trimmed.toLowerCase() === 'data unavailable') return null;
+  if (!trimmed || trimmed.toLowerCase() === 'null' || trimmed.toLowerCase() === 'data unavailable') {
+    return { date: null, invalid: false };
+  }
 
-  // DD/MM/YYYY or DD-MM-YYYY
+  // DD/MM/YYYY or DD-MM-YYYY or DD.MM.YYYY
   const dmy = trimmed.match(/^(\d{1,2})[-/.](\d{1,2})[-/.](\d{4})$/);
   if (dmy) {
-    const d = new Date(Date.UTC(Number(dmy[3]), Number(dmy[2]) - 1, Number(dmy[1])));
-    return isNaN(d.getTime()) ? null : d;
+    const day = Number(dmy[1]);
+    const month = Number(dmy[2]);
+    const year = Number(dmy[3]);
+    if (month < 1 || month > 12 || day < 1 || day > 31) return { date: null, invalid: true };
+    const d = new Date(Date.UTC(year, month - 1, day));
+    if (d.getUTCFullYear() !== year || d.getUTCMonth() !== month - 1 || d.getUTCDate() !== day) {
+      return { date: null, invalid: true };
+    }
+    return { date: d, invalid: false };
   }
 
   // YYYY-MM-DD
   const ymd = trimmed.match(/^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})$/);
   if (ymd) {
-    const d = new Date(Date.UTC(Number(ymd[1]), Number(ymd[2]) - 1, Number(ymd[3])));
-    return isNaN(d.getTime()) ? null : d;
+    const year = Number(ymd[1]);
+    const month = Number(ymd[2]);
+    const day = Number(ymd[3]);
+    if (month < 1 || month > 12 || day < 1 || day > 31) return { date: null, invalid: true };
+    const d = new Date(Date.UTC(year, month - 1, day));
+    if (d.getUTCFullYear() !== year || d.getUTCMonth() !== month - 1 || d.getUTCDate() !== day) {
+      return { date: null, invalid: true };
+    }
+    return { date: d, invalid: false };
   }
 
-  const parsed = new Date(trimmed);
-  return isNaN(parsed.getTime()) ? null : parsed;
+  // MM/YYYY or MM-YYYY (valid through last day of month)
+  const my = trimmed.match(/^(\d{1,2})[-/.](\d{4})$/);
+  if (my) {
+    const month = Number(my[1]);
+    const year = Number(my[2]);
+    if (month < 1 || month > 12) return { date: null, invalid: true };
+    const d = new Date(Date.UTC(year, month, 0)); // last day of month
+    return { date: d, invalid: false };
+  }
+
+  // MMM YYYY or MMM-YYYY (e.g. "Dec 2026")
+  const mmmY = trimmed.match(/^([a-zA-Z]{3,9})[\s,-]+(\d{4})$/);
+  if (mmmY) {
+    const month = MONTH_NAMES[mmmY[1].toLowerCase()];
+    const year = Number(mmmY[2]);
+    if (!month) return { date: null, invalid: true };
+    const d = new Date(Date.UTC(year, month, 0));
+    return { date: d, invalid: false };
+  }
+
+  // DD MMM YYYY (e.g. "15 Dec 2026")
+  const dMmmY = trimmed.match(/^(\d{1,2})[\s,-]+([a-zA-Z]{3,9})[\s,-]+(\d{4})$/);
+  if (dMmmY) {
+    const day = Number(dMmmY[1]);
+    const month = MONTH_NAMES[dMmmY[2].toLowerCase()];
+    const year = Number(dMmmY[3]);
+    if (!month || day < 1 || day > 31) return { date: null, invalid: true };
+    const d = new Date(Date.UTC(year, month - 1, day));
+    if (d.getUTCFullYear() !== year || d.getUTCMonth() !== month - 1 || d.getUTCDate() !== day) {
+      return { date: null, invalid: true };
+    }
+    return { date: d, invalid: false };
+  }
+
+  return { date: null, invalid: true };
 }
 
 /**
  * Computes expiry & shelf-life status from manufacturing_date and expiry_date.
  */
 function evaluateDates(mfgStr, expStr, referenceNow = new Date()) {
-  const mfgDate = parseDateValue(mfgStr);
-  const expDate = parseDateValue(expStr);
+  const mfgParsed = parseDateValue(mfgStr);
+  const expParsed = parseDateValue(expStr);
 
-  if (!expDate) {
+  if (expParsed.invalid) {
     return {
-      mfg_date: mfgStr || null,
+      mfg_date: mfgParsed.date ? mfgParsed.date.toISOString().split('T')[0] : (mfgStr || null),
       exp_date: expStr || null,
+      days_remaining: null,
+      shelf_life_status: 'Invalid Date Format',
+      is_expired: false,
+      is_near_expiry: false,
+      invalid_expiry_date: true,
+      invalid_mfg_date: mfgParsed.invalid,
+    };
+  }
+
+  if (!expParsed.date) {
+    return {
+      mfg_date: mfgParsed.date ? mfgParsed.date.toISOString().split('T')[0] : (mfgStr || null),
+      exp_date: null,
       days_remaining: null,
       shelf_life_status: 'Date Unspecified',
       is_expired: false,
       is_near_expiry: false,
+      invalid_expiry_date: false,
+      invalid_mfg_date: mfgParsed.invalid,
     };
   }
 
   const todayUtc = Date.UTC(referenceNow.getUTCFullYear(), referenceNow.getUTCMonth(), referenceNow.getUTCDate());
-  const expUtc = Date.UTC(expDate.getUTCFullYear(), expDate.getUTCMonth(), expDate.getUTCDate());
+  const expUtc = Date.UTC(expParsed.date.getUTCFullYear(), expParsed.date.getUTCMonth(), expParsed.date.getUTCDate());
   const daysRemaining = Math.floor((expUtc - todayUtc) / (1000 * 60 * 60 * 24));
 
   let shelfLifeStatus = `Valid: ${daysRemaining} days remaining`;
@@ -173,12 +244,14 @@ function evaluateDates(mfgStr, expStr, referenceNow = new Date()) {
   }
 
   return {
-    mfg_date: mfgDate ? mfgDate.toISOString().split('T')[0] : (mfgStr || null),
-    exp_date: expDate.toISOString().split('T')[0],
+    mfg_date: mfgParsed.date ? mfgParsed.date.toISOString().split('T')[0] : (mfgStr || null),
+    exp_date: expParsed.date.toISOString().split('T')[0],
     days_remaining: daysRemaining,
     shelf_life_status: shelfLifeStatus,
     is_expired: isExpired,
     is_near_expiry: isNearExpiry,
+    invalid_expiry_date: false,
+    invalid_mfg_date: mfgParsed.invalid,
   };
 }
 
@@ -241,7 +314,7 @@ function detectAllergens(ingredients = [], explicitAllergens = []) {
   for (const [group, keywords] of Object.entries(ALLERGEN_REGISTRY)) {
     const triggers = [];
     for (const kw of keywords) {
-      const re = new RegExp(`\\b${kw.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i');
+      const re = new RegExp(`\\b${kw.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}s?\\b`, 'i');
       if (re.test(combinedText)) triggers.push(kw);
     }
     if (triggers.length > 0) {
@@ -284,6 +357,58 @@ function areProductNamesMismatched(nameA, nameB) {
 }
 
 /**
+ * Categorizes each ingredient into a human-readable functional group.
+ */
+function categorizeIngredients(ingredients = []) {
+  const categories = [];
+  for (const raw of ingredients) {
+    const lower = raw.toLowerCase();
+    let group = 'Base / Whole Ingredient';
+    if (/\b(?:ins|e)\s*\d{3,4}[a-z]?\b/i.test(lower) || /(?:benzoate|sorbate|nitrite|nitrate|propionate|tbhq|bha|bht|aspartame|sucralose|acesulfame|tartrazine|carmoisine|ponceau|emulsifier|stabilizer|preservative|thickener|acidity regulator|antioxidant)/i.test(lower)) {
+      group = 'Additive / Preservative';
+    } else if (/(?:sugar|sucrose|fructose|glucose|dextrose|syrup|jaggery|honey|maltodextrin|maltose)/i.test(lower)) {
+      group = 'Sweetener / Sugar';
+    } else if (/(?:oil|fat|butter|ghee|margarine|lard|shortening|palmolein)/i.test(lower)) {
+      group = 'Oil / Fat';
+    } else if (/(?:salt|sodium|masala|spice|pepper|chili|turmeric|cumin|coriander|garlic|onion|herb|flavour|flavor)/i.test(lower)) {
+      group = 'Spice / Seasoning';
+    }
+    categories.push({ ingredient: raw, category: group });
+  }
+  return categories;
+}
+
+/**
+ * Normalizes nutrition values per 100g/100ml and assigns general WHO/UK-FSA reference levels.
+ * Does NOT claim to be an official FSSAI certification.
+ */
+function buildNutritionAnalysis(nutrition = {}) {
+  const rate = (val, lowMax, modMax, unit, label) => {
+    if (val === null || val === undefined || Number.isNaN(Number(val))) {
+      return { label, value: null, unit, level: 'Data unavailable', warning: null };
+    }
+    const n = Number(val);
+    if (n <= lowMax) return { label, value: n, unit, level: 'Low', warning: null };
+    if (n <= modMax) return { label, value: n, unit, level: 'Moderate', warning: `Moderate ${label.toLowerCase()} (${n}${unit}/100g)` };
+    return { label, value: n, unit, level: 'High', warning: `High ${label.toLowerCase()} (${n}${unit}/100g)` };
+  };
+
+  return {
+    basis: 'per 100g / 100ml (general nutritional reference; not an official FSSAI limit)',
+    energy: nutrition.kcal !== null && nutrition.kcal !== undefined
+      ? { label: 'Energy', value: Number(nutrition.kcal), unit: 'kcal', level: Number(nutrition.kcal) > 450 ? 'High' : 'Standard', warning: Number(nutrition.kcal) > 450 ? `Calorie-dense (${nutrition.kcal} kcal/100g)` : null }
+      : { label: 'Energy', value: null, unit: 'kcal', level: 'Data unavailable', warning: null },
+    protein: nutrition.protein_g !== null && nutrition.protein_g !== undefined
+      ? { label: 'Protein', value: Number(nutrition.protein_g), unit: 'g', level: Number(nutrition.protein_g) >= 10 ? 'Good Source' : 'Standard', warning: null }
+      : { label: 'Protein', value: null, unit: 'g', level: 'Data unavailable', warning: null },
+    total_fat: rate(nutrition.fat_g, 3, 17.5, 'g', 'Total Fat'),
+    saturated_fat: rate(nutrition.saturated_fat_g, 1.5, 5, 'g', 'Saturated Fat'),
+    sugar: rate(nutrition.sugar_g, 5, 22.5, 'g', 'Sugar'),
+    sodium: rate(nutrition.sodium_mg, 120, 600, 'mg', 'Sodium'),
+  };
+}
+
+/**
  * Field-by-field merge with strict priority:
  * uploaded label > Open Food Facts (barcode) > manual input.
  * Never averages two scores. Warns and does not merge if label and barcode names mismatch.
@@ -300,22 +425,39 @@ function mergeProductSources({ labelData = null, barcodeData = null, manualData 
 
   // If label & barcode names mismatch, DO NOT merge them; use labelData only and warn
   const effectiveBarcode = nameMismatch ? null : barcodeData;
+  const sourceEntries = [
+    { key: 'label', data: labelData },
+    { key: 'barcode', data: effectiveBarcode },
+    { key: 'manual', data: manualData },
+  ];
+
+  const fieldSources = {};
 
   const pick = (field) => {
-    for (const src of [labelData, effectiveBarcode, manualData]) {
-      if (!src) continue;
-      const val = src[field];
-      if (Array.isArray(val) && val.length > 0) return val;
-      if (typeof val === 'string' && val.trim() !== '') return val.trim();
-      if (typeof val === 'number' && !Number.isNaN(val)) return val;
+    for (const { key, data } of sourceEntries) {
+      if (!data) continue;
+      const val = data[field];
+      if (Array.isArray(val) && val.length > 0) {
+        fieldSources[field] = key;
+        return val;
+      }
+      if (typeof val === 'string' && val.trim() !== '') {
+        fieldSources[field] = key;
+        return val.trim();
+      }
+      if (typeof val === 'number' && !Number.isNaN(val)) {
+        fieldSources[field] = key;
+        return val;
+      }
     }
     return null;
   };
 
   const pickNutrition = (key) => {
-    for (const src of [labelData, effectiveBarcode, manualData]) {
-      const n = src?.nutrition?.[key];
+    for (const { key: srcKey, data } of sourceEntries) {
+      const n = data?.nutrition?.[key];
       if (n !== undefined && n !== null && n !== '' && !Number.isNaN(Number(n))) {
+        fieldSources[`nutrition.${key}`] = srcKey;
         return Number(n);
       }
     }
@@ -323,10 +465,13 @@ function mergeProductSources({ labelData = null, barcodeData = null, manualData 
   };
 
   const mergedIngredients = (() => {
-    for (const src of [labelData, effectiveBarcode, manualData]) {
-      if (!src) continue;
-      const norm = normalizeIngredients(src.ingredients);
-      if (norm.length > 0) return norm;
+    for (const { key, data } of sourceEntries) {
+      if (!data) continue;
+      const norm = normalizeIngredients(data.ingredients);
+      if (norm.length > 0) {
+        fieldSources.ingredients = key;
+        return norm;
+      }
     }
     return [];
   })();
@@ -335,6 +480,10 @@ function mergeProductSources({ labelData = null, barcodeData = null, manualData 
     product_name: pick('product_name'),
     brand: pick('brand'),
     category: pick('category'),
+    manufacturer: pick('manufacturer'),
+    mrp: pick('mrp'),
+    net_quantity: pick('net_quantity'),
+    barcode_number: pick('barcode_number'),
     manufacturing_date: pick('manufacturing_date'),
     expiry_date: pick('expiry_date'),
     ingredients: mergedIngredients,
@@ -344,10 +493,12 @@ function mergeProductSources({ labelData = null, barcodeData = null, manualData 
     origin: pick('origin'),
     nutrition: {
       kcal: pickNutrition('kcal'),
-      sugar_g: pickNutrition('sugar_g'),
-      sodium_mg: pickNutrition('sodium_mg'),
+      protein_g: pickNutrition('protein_g'),
+      fat_g: pickNutrition('fat_g'),
       saturated_fat_g: pickNutrition('saturated_fat_g'),
       trans_fat_g: pickNutrition('trans_fat_g'),
+      sugar_g: pickNutrition('sugar_g'),
+      sodium_mg: pickNutrition('sodium_mg'),
     },
   };
 
@@ -355,6 +506,7 @@ function mergeProductSources({ labelData = null, barcodeData = null, manualData 
 
   return {
     merged,
+    fieldSources,
     sources,
     nameMismatch,
     nameMismatchWarning: nameMismatch
@@ -373,12 +525,14 @@ function evaluateAudit({
   barcodeData = null,
   manualData = null,
   questionnairePenalty = 0,
+  packagingObservations = [],
   userProfile = null,
   recallResult = null,
   referenceNow = new Date(),
 } = {}) {
   const {
     merged,
+    fieldSources,
     sources,
     nameMismatch,
     nameMismatchWarning,
@@ -388,7 +542,18 @@ function evaluateAudit({
   const dateInfo = evaluateDates(merged.manufacturing_date, merged.expiry_date, referenceNow);
   const additives = detectAdditives(merged.ingredients, merged.additives);
   const allergens = detectAllergens(merged.ingredients, merged.allergens);
+  const ingredientCategories = categorizeIngredients(merged.ingredients);
+  const nutritionAnalysis = buildNutritionAnalysis(merged.nutrition);
   const isRecalled = Boolean(recallResult && recallResult.is_recalled);
+
+  const missingFields = [];
+  if (!merged.product_name) missingFields.push('Product Name');
+  if (!merged.expiry_date) missingFields.push('Expiry Date');
+  if (merged.ingredients.length === 0) missingFields.push('Ingredients');
+  if (merged.nutrition.sugar_g === null && merged.nutrition.sodium_mg === null && merged.nutrition.kcal === null) {
+    missingFields.push('Nutrition Values');
+  }
+  if (!merged.fssai_license_number) missingFields.push('FSSAI License');
 
   let personalizedAssessment = null;
   if (userProfile && merged.ingredients.length > 0) {
@@ -397,6 +562,13 @@ function evaluateAudit({
 
   const flags = [];
   if (nameMismatchWarning) flags.push(nameMismatchWarning);
+  if (dateInfo.invalid_expiry_date) flags.push(`Invalid expiry date format ("${merged.expiry_date}"). Please verify manually.`);
+  if (dateInfo.invalid_mfg_date) flags.push(`Invalid manufacturing date format ("${merged.manufacturing_date}").`);
+
+  const disclaimers = {
+    allergen_disclaimer: 'Keyword matching cannot identify every possible allergen or undeclared trace contamination.',
+    certification_disclaimer: 'This is an informational screening summary, not an official FSSAI or laboratory food safety certification.',
+  };
 
   // Rule 6: Missing ingredients -> "Insufficient information - upload the back label"
   // No score and NO "Safe" verdict (unless expired or recalled, which is always Unsafe)
@@ -413,7 +585,14 @@ function evaluateAudit({
       product_name: merged.product_name,
       brand: merged.brand,
       category: merged.category,
+      manufacturer: merged.manufacturer,
+      mrp: merged.mrp,
+      net_quantity: merged.net_quantity,
+      barcode_number: merged.barcode_number,
       sources,
+      field_sources: fieldSources,
+      missing_fields: missingFields,
+      packaging_observations: Array.isArray(packagingObservations) ? packagingObservations : [],
       provisional: isBarcodeOnly,
       provisional_note: isBarcodeOnly ? 'Provisional - upload label to confirm' : null,
       name_mismatch: nameMismatch,
@@ -423,13 +602,16 @@ function evaluateAudit({
       verdict_code: 'insufficient',
       dates: dateInfo,
       ingredients: [],
+      ingredient_categories: [],
       additives,
       allergens,
       nutrition: merged.nutrition,
+      nutrition_analysis: nutritionAnalysis,
       fssai_license_number: merged.fssai_license_number,
       personalized_assessment: personalizedAssessment,
       recall_audit: recallResult || { is_recalled: false, warning_triggered: false },
       regulatory_flags: flags,
+      disclaimers,
       summary: {
         total_additives: additives.length,
         total_allergens: allergens.length,
@@ -555,7 +737,14 @@ function evaluateAudit({
     product_name: merged.product_name,
     brand: merged.brand,
     category: merged.category,
+    manufacturer: merged.manufacturer,
+    mrp: merged.mrp,
+    net_quantity: merged.net_quantity,
+    barcode_number: merged.barcode_number,
     sources,
+    field_sources: fieldSources,
+    missing_fields: missingFields,
+    packaging_observations: Array.isArray(packagingObservations) ? packagingObservations : [],
     provisional: isBarcodeOnly,
     provisional_note: isBarcodeOnly ? 'Provisional - upload label to confirm' : null,
     name_mismatch: nameMismatch,
@@ -565,13 +754,16 @@ function evaluateAudit({
     verdict_code: verdictCode,
     dates: dateInfo,
     ingredients: merged.ingredients,
+    ingredient_categories: ingredientCategories,
     additives,
     allergens,
     nutrition: merged.nutrition,
+    nutrition_analysis: nutritionAnalysis,
     fssai_license_number: merged.fssai_license_number,
     personalized_assessment: personalizedAssessment,
     recall_audit: recallResult || { is_recalled: false, warning_triggered: false },
     regulatory_flags: flags,
+    disclaimers,
     summary: {
       total_additives: additives.length,
       total_allergens: allergens.length,

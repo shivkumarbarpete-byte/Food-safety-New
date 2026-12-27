@@ -32,6 +32,15 @@ const userSchema = new mongoose.Schema({
     type: String,
     required: true,
   },
+  role: {
+    type: String,
+    enum: ['consumer', 'lab_technician', 'admin'],
+    default: 'consumer',
+  },
+  labDetails: {
+    technicianCode: { type: String, default: null },
+    department: { type: String, default: null },
+  },
   // Personalized Allergens (e.g. Peanuts, Dairy, Gluten, Soy, Shellfish)
   allergens: {
     type: [allergenItemSchema],

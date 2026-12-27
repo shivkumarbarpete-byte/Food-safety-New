@@ -1,0 +1,53 @@
+{
+  "model_version": "1.0.0",
+  "trained_at": "2026-12-27T07:19:10.994137+00:00",
+  "dataset_path": "food_safety_dataset_by_category.csv",
+  "is_synthetic_dataset": true,
+  "production_ready": false,
+  "limitations": "Models were trained on a synthetic 800-row dataset (food_safety_dataset_by_category.csv). Predictions are advisory only, must never overwrite actual laboratory readings, and are NOT an official FSSAI compliance decision.",
+  "dataset_stats": {
+    "initial_rows": 800,
+    "cleaned_rows": 800,
+    "duplicates_removed": 0,
+    "missing_values_per_feature": {
+      "Category": 0,
+      "Temperature_C": 0,
+      "Moisture_percent": 0,
+      "Storage_Days": 0,
+      "pH": 480
+    }
+  },
+  "metrics": {
+    "random_forest_classifier": {
+      "accuracy": 1.0,
+      "precision": 1.0,
+      "recall": 1.0,
+      "f1_score": 1.0,
+      "confusion_matrix": [
+        [
+          96,
+          0
+        ],
+        [
+          0,
+          64
+        ]
+      ],
+      "test_samples": 160
+    },
+    "linear_regression": {
+      "mae": 11.0708,
+      "mse": 179.6279,
+      "rmse": 13.4025,
+      "r2": 0.8025,
+      "test_samples": 160
+    },
+    "isolation_forest": {
+      "unsafe_samples_flagged_as_anomaly": 43,
+      "total_unsafe_test_samples": 64,
+      "safe_samples_flagged_as_anomaly": 8,
+      "total_safe_test_samples": 96,
+      "note": "Fitted on Safe (Safety_Label=0) training samples only to avoid label leakage."
+    }
+  }
+}

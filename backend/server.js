@@ -2,6 +2,7 @@ const express = require('express');
 const cors = require('cors');
 const dotenv = require('dotenv');
 const connectDB = require('./config/db');
+const { createRateLimiter } = require('./middleware/rateLimitMiddleware');
 
 // Load environment variables
 dotenv.config({ path: require('path').join(__dirname, '.env') });
@@ -36,13 +37,17 @@ app.get('/', (req, res) => {
   res.send('FoodSafetyHub Backend API is running... 🚀');
 });
 
-// Routes
-app.use('/api/auth', require('./routes/authRoutes'));
-app.use('/api/reviews', require('./routes/reviewRoutes'));
-app.use('/api/ml', require('./routes/mlRoutes'));
-app.use('/api/v1', require('./routes/foodSafetyRoutes'));
-app.use('/api/products', require('./routes/productRoutes'));
-app.use('/api/user', require('./routes/userReportRoutes'));
+// Routes (with lightweight rate limiting on auth, audit, and ML routes)
+const authLimiter = createRateLimiter({ windowMs: 60 * 1000, maxRequests: 60 });
+const apiLimiter = createRateLimiter({ windowMs: 60 * 1000, maxRequests: 180 });
+
+app.use('/api/auth', authLimiter, require('./routes/authRoutes'));
+app.use('/api/reviews', apiLimiter, require('./routes/reviewRoutes'));
+app.use('/api/ml', apiLimiter, require('./routes/mlRoutes'));
+app.use('/api/v1', apiLimiter, require('./routes/foodSafetyRoutes'));
+app.use('/api/v1/lab', apiLimiter, require('./routes/labRoutes'));
+app.use('/api/products', apiLimiter, require('./routes/productRoutes'));
+app.use('/api/user', apiLimiter, require('./routes/userReportRoutes'));
 
 const PORT = process.env.PORT || 5000;
 

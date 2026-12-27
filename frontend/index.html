@@ -18,6 +18,8 @@
   <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
   <!-- Barcode Scanner Library -->
   <script src="https://cdn.jsdelivr.net/npm/@ericblade/quagga2/dist/quagga.min.js"></script>
+  <!-- Client-side OCR (Tesseract.js) for multi-image verification -->
+  <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
 
   <!-- Shared backend base URL — change this one line for any deployment -->
   <script>
@@ -307,6 +309,55 @@
         </div>
     </div>
 
+    <!-- Multi-Image Tesseract OCR & Manual Verification Panel -->
+    <div style="margin-top: 14px; padding: 12px 14px; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 10px;">
+        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
+            <div>
+                <strong style="font-size:0.9rem; color:#0f172a;"><i class="fas fa-images" style="color:#2563eb;"></i> Multi-Image Packaging OCR (Front, Back &amp; Ingredients)</strong>
+                <div style="font-size:0.78rem; color:#64748b;">Upload multiple photos to extract MFG/EXP dates, MRP, Net Qty, Manufacturer &amp; Ingredients via Tesseract.js and verify before auditing.</div>
+            </div>
+            <label class="btn btn-outline" style="cursor:pointer; margin:0; font-size:0.85rem;">
+                <i class="fas fa-layer-group"></i> Upload Multiple Images
+                <input type="file" id="multiLabelImages" accept="image/*" multiple style="display:none;">
+            </label>
+        </div>
+        <div id="multiOcrStatus" style="display:none; margin-top:8px; font-size:0.82rem;"></div>
+
+        <div id="ocrVerifyPanel" style="display:none; margin-top:12px; padding-top:12px; border-top:1px dashed #cbd5e1;">
+            <div style="font-weight:700; font-size:0.88rem; color:#1e293b; margin-bottom:8px;">
+                <i class="fas fa-user-check" style="color:#16a34a;"></i> Verify &amp; Correct Extracted Packaging Details
+            </div>
+            <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(170px, 1fr)); gap:8px;">
+                <div><label style="font-size:0.75rem; font-weight:600;">Product Name</label><input type="text" id="ocr_name" class="form-control" placeholder="Product name"></div>
+                <div><label style="font-size:0.75rem; font-weight:600;">MFG Date</label><input type="text" id="ocr_mfg" class="form-control" placeholder="DD/MM/YYYY or MM/YYYY"></div>
+                <div><label style="font-size:0.75rem; font-weight:600;">EXP / Best Before</label><input type="text" id="ocr_exp" class="form-control" placeholder="DD/MM/YYYY or MM/YYYY"></div>
+                <div><label style="font-size:0.75rem; font-weight:600;">MRP</label><input type="text" id="ocr_mrp" class="form-control" placeholder="e.g. ₹40"></div>
+                <div><label style="font-size:0.75rem; font-weight:600;">Net Quantity</label><input type="text" id="ocr_qty" class="form-control" placeholder="e.g. 100g"></div>
+                <div><label style="font-size:0.75rem; font-weight:600;">FSSAI License (14 digits)</label><input type="text" id="ocr_fssai" class="form-control" placeholder="14-digit FSSAI No."></div>
+                <div><label style="font-size:0.75rem; font-weight:600;">Manufacturer</label><input type="text" id="ocr_mfr" class="form-control" placeholder="Manufacturer / Marketed by"></div>
+            </div>
+            <div style="margin-top:8px;">
+                <label style="font-size:0.75rem; font-weight:600;">Extracted Ingredients (edit if needed)</label>
+                <textarea id="ocr_ing" class="form-control" rows="2" placeholder="Comma-separated ingredients"></textarea>
+            </div>
+            <div style="margin-top:8px; display:flex; flex-wrap:wrap; gap:12px; font-size:0.8rem; color:#334155;">
+                <label><input type="checkbox" class="pkg-obs-checkbox" value="Seal intact"> Seal intact</label>
+                <label><input type="checkbox" class="pkg-obs-checkbox" value="No bulging or leakage"> No bulging/leakage</label>
+                <label><input type="checkbox" class="pkg-obs-checkbox" value="Packaging damaged or torn"> Packaging damaged/torn</label>
+                <label><input type="checkbox" class="pkg-obs-checkbox" value="Print smudged or illegible"> Print smudged/illegible</label>
+            </div>
+            <div style="margin-top:10px; display:flex; gap:10px; align-items:center; flex-wrap:wrap;">
+                <button type="button" id="applyVerifiedOcrBtn" class="btn btn-primary" style="font-size:0.85rem;">
+                    <i class="fas fa-check-double"></i> Apply Verified Data &amp; Run Audit
+                </button>
+                <details style="font-size:0.75rem; color:#64748b;">
+                    <summary style="cursor:pointer;">View Raw OCR Text</summary>
+                    <textarea id="ocr_raw_preview" readonly class="form-control" rows="3" style="margin-top:4px; font-size:0.72rem;"></textarea>
+                </details>
+            </div>
+        </div>
+    </div>
+
     <!-- Camera View (hidden by default) -->
     <div id="cameraContainer" style="display:none; position:relative; margin-top:15px; margin-bottom:15px;">
         <div id="cameraView" style="width:100%; height:350px; border:3px solid #16a34a; border-radius:10px; overflow:hidden; position:relative; background:#000;">
@@ -352,10 +403,19 @@
                 </div>
             </div>
 
+            <div id="auditSourcesBar" style="display:flex; flex-wrap:wrap; gap:6px; margin-bottom:10px; font-size:0.76rem;"></div>
+
             <div style="background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 10px 14px; margin-bottom: 12px; display: flex; justify-content: space-between; flex-wrap: wrap; gap: 8px; font-size: 0.85rem;">
                 <div><i class="fas fa-calendar-alt" style="color: #64748b;"></i> <strong>MFG:</strong> <span id="auditMfgDate">--</span></div>
                 <div><i class="fas fa-hourglass-half" style="color: #64748b;"></i> <strong>EXP / Best Before:</strong> <span id="auditExpDate">--</span></div>
                 <div><i class="fas fa-clock" style="color: #64748b;"></i> <strong>Shelf Life:</strong> <span id="auditShelfLife">--</span></div>
+            </div>
+
+            <div id="auditMetadataGrid" style="display:grid; grid-template-columns:repeat(auto-fit, minmax(150px, 1fr)); gap:8px; margin-bottom:12px; font-size:0.8rem;"></div>
+
+            <div id="auditNutritionSection" style="margin-bottom:12px;">
+                <strong style="font-size: 0.85rem; color: #334155;"><i class="fas fa-chart-bar"></i> Nutrition Analysis (per 100g / 100ml):</strong>
+                <div id="auditNutritionGrid" style="display:grid; grid-template-columns:repeat(auto-fit, minmax(130px, 1fr)); gap:8px; margin-top:6px;"></div>
             </div>
 
             <div style="margin-bottom: 12px;">
@@ -372,6 +432,9 @@
                 <strong style="color: #1e293b;">Regulatory Audit Notes:</strong>
                 <ul id="auditFlagsList" style="margin: 4px 0 0 16px; padding: 0; color: #475569;"></ul>
             </div>
+
+            <div id="auditMissingBox" style="display:none; margin-top:10px; background:#fffbeb; border:1px solid #fde68a; border-radius:8px; padding:8px 12px; font-size:0.78rem; color:#92400e;"></div>
+            <div id="auditDisclaimerBox" style="margin-top:10px; font-size:0.74rem; color:#64748b; background:#f8fafc; padding:8px 12px; border-radius:6px;"></div>
         </div>
     </div>
 
@@ -704,6 +767,195 @@
               <canvas id="mlChart"></canvas>
             </div>
           </div>
+        </div>
+
+        <!-- ========== LABORATORY MANAGEMENT SYSTEM (LIMS) ========== -->
+        <div class="card mt-30" id="lims-section">
+          <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; border-bottom:1px solid #e2e8f0; padding-bottom:10px; margin-bottom:14px;">
+            <div>
+              <h3 style="margin:0;"><i class="fas fa-flask" style="color:#2563eb;"></i> Laboratory Management System (Sample, Test &amp; Instrument Control)</h3>
+              <small style="color:#64748b;">Register samples, record validated instrument readings, compare against verified FSSAI reference limits, and export PDF reports.</small>
+            </div>
+            <button type="button" id="refreshLabDashboardBtn" class="btn btn-outline" style="font-size:0.82rem;"><i class="fas fa-sync-alt"></i> Refresh Lab Data</button>
+          </div>
+
+          <div id="labAuthNotice" style="display:none; padding:10px 14px; border:1px solid #bfdbfe; border-radius:8px; font-size:0.82rem; margin-bottom:14px;"></div>
+
+          <!-- 1. Lab Dashboard KPIs -->
+          <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(130px, 1fr)); gap:10px; margin-bottom:16px;">
+            <div style="background:#f8fafc; border:1px solid #e2e8f0; border-radius:8px; padding:10px;"><div style="font-size:0.75rem; color:#64748b;">Total Samples</div><div id="labKpiTotal" style="font-size:1.4rem; font-weight:800;">0</div></div>
+            <div style="background:#fffbeb; border:1px solid #fde68a; border-radius:8px; padding:10px;"><div style="font-size:0.75rem; color:#92400e;">Pending Tests</div><div id="labKpiPending" style="font-size:1.4rem; font-weight:800; color:#b45309;">0</div></div>
+            <div style="background:#eff6ff; border:1px solid #bfdbfe; border-radius:8px; padding:10px;"><div style="font-size:0.75rem; color:#1e40af;">In Progress</div><div id="labKpiInProgress" style="font-size:1.4rem; font-weight:800; color:#1d4ed8;">0</div></div>
+            <div style="background:#f0fdf4; border:1px solid #bbf7d0; border-radius:8px; padding:10px;"><div style="font-size:0.75rem; color:#166534;">Completed Tests</div><div id="labKpiCompleted" style="font-size:1.4rem; font-weight:800; color:#15803d;">0</div></div>
+            <div style="background:#fef2f2; border:1px solid #fecaca; border-radius:8px; padding:10px;"><div style="font-size:0.75rem; color:#991b1b;">Abnormal / Review</div><div id="labKpiAbnormal" style="font-size:1.4rem; font-weight:800; color:#b91c1c;">0</div></div>
+          </div>
+          <div style="background:#f8fafc; border:1px solid #e2e8f0; border-radius:8px; padding:10px 14px; margin-bottom:18px; font-size:0.82rem;">
+            <strong>Recent Laboratory Reports:</strong>
+            <div id="labRecentReportsList" style="margin-top:4px;"></div>
+          </div>
+
+          <!-- 2. Sample Registration Form -->
+          <h4 style="margin-bottom:8px;"><i class="fas fa-vial"></i> Register New Food Sample</h4>
+          <form id="labSampleRegForm" style="display:grid; grid-template-columns:repeat(auto-fit, minmax(180px, 1fr)); gap:10px; margin-bottom:18px; background:#f8fafc; padding:14px; border-radius:8px; border:1px solid #e2e8f0;">
+            <div><label style="font-size:0.75rem; font-weight:600;">Sample ID (auto if blank)</label><input type="text" id="lab_reg_id" class="form-control" placeholder="SMP-2026-0001"></div>
+            <div><label style="font-size:0.75rem; font-weight:600;">Sample Name *</label><input type="text" id="lab_reg_name" class="form-control" required placeholder="e.g. Pasteurized Milk"></div>
+            <div>
+              <label style="font-size:0.75rem; font-weight:600;">Food Category *</label>
+              <select id="lab_reg_cat" class="form-select" required>
+                <option>Dairy</option>
+                <option>Bakery</option>
+                <option>Snacks</option>
+                <option>Beverages</option>
+                <option>Grains and Pulses</option>
+                <option>Spices</option>
+                <option>Frozen and Ready-to-Eat</option>
+                <option>Oils and Fats</option>
+              </select>
+            </div>
+            <div><label style="font-size:0.75rem; font-weight:600;">Brand / Manufacturer</label><input type="text" id="lab_reg_brand" class="form-control" placeholder="Optional"></div>
+            <div><label style="font-size:0.75rem; font-weight:600;">Batch Number *</label><input type="text" id="lab_reg_batch" class="form-control" required placeholder="e.g. BATCH-402"></div>
+            <div><label style="font-size:0.75rem; font-weight:600;">MFG Date</label><input type="date" id="lab_reg_mfg" class="form-control"></div>
+            <div><label style="font-size:0.75rem; font-weight:600;">EXP Date</label><input type="date" id="lab_reg_exp" class="form-control"></div>
+            <div><label style="font-size:0.75rem; font-weight:600;">Description</label><input type="text" id="lab_reg_desc" class="form-control" placeholder="Sample condition / notes"></div>
+            <div style="display:flex; align-items:flex-end;"><button type="submit" class="btn btn-primary" style="width:100%;"><i class="fas fa-plus"></i> Register Sample</button></div>
+          </form>
+
+          <!-- 3. Registered Samples Table -->
+          <h4 style="margin-bottom:8px;"><i class="fas fa-list"></i> Registered Samples</h4>
+          <div style="overflow-x:auto; margin-bottom:18px;">
+            <table style="width:100%; border-collapse:collapse; font-size:0.82rem;">
+              <thead>
+                <tr style="background:#f1f5f9; text-align:left;">
+                  <th style="padding:8px; border:1px solid #e2e8f0;">Sample ID</th>
+                  <th style="padding:8px; border:1px solid #e2e8f0;">Name</th>
+                  <th style="padding:8px; border:1px solid #e2e8f0;">Category</th>
+                  <th style="padding:8px; border:1px solid #e2e8f0;">Batch</th>
+                  <th style="padding:8px; border:1px solid #e2e8f0;">Status</th>
+                  <th style="padding:8px; border:1px solid #e2e8f0;">Action</th>
+                </tr>
+              </thead>
+              <tbody id="labSamplesTableBody">
+                <tr><td colspan="6" style="text-align:center; padding:10px; color:#64748b;">Switch to Lab Mode while logged in as lab_technician/admin to load samples.</td></tr>
+              </tbody>
+            </table>
+          </div>
+
+          <!-- 4. Test Assignment & Result Entry -->
+          <div style="background:#f8fafc; border:1px solid #e2e8f0; border-radius:8px; padding:14px; margin-bottom:18px;">
+            <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:10px;">
+              <h4 style="margin:0;"><i class="fas fa-tasks"></i> Test Assignment &amp; Result Entry</h4>
+              <span id="activeLabSampleBadge" class="badge" style="background:#dbeafe; color:#1e40af;">Active Sample: None Selected</span>
+            </div>
+
+            <div style="font-size:0.8rem; margin-bottom:10px; display:flex; flex-wrap:wrap; gap:10px;">
+              <label><input type="checkbox" class="lab-param-checkbox" value="pH"> pH</label>
+              <label><input type="checkbox" class="lab-param-checkbox" value="Moisture"> Moisture (%)</label>
+              <label><input type="checkbox" class="lab-param-checkbox" value="Temperature"> Temperature (°C)</label>
+              <label><input type="checkbox" class="lab-param-checkbox" value="Protein"> Protein (g/100g)</label>
+              <label><input type="checkbox" class="lab-param-checkbox" value="Fat"> Fat (g/100g)</label>
+              <label><input type="checkbox" class="lab-param-checkbox" value="Sugar"> Sugar (g/100g)</label>
+              <label><input type="checkbox" class="lab-param-checkbox" value="Microbial testing"> Microbial testing</label>
+              <label><input type="checkbox" class="lab-param-checkbox" value="Adulteration testing"> Adulteration testing</label>
+              <label><input type="checkbox" class="lab-param-checkbox" value="Preservative analysis"> Preservative analysis</label>
+              <label><input type="checkbox" class="lab-param-checkbox" value="Heavy metal analysis"> Heavy metal analysis</label>
+              <label><input type="checkbox" class="lab-param-checkbox" value="Chemical analysis"> Chemical analysis</label>
+            </div>
+            <button type="button" id="assignLabTestsBtn" class="btn btn-outline" style="font-size:0.8rem; margin-bottom:12px;"><i class="fas fa-check"></i> Assign Selected Tests</button>
+
+            <form id="labResultEntryForm" style="display:grid; grid-template-columns:repeat(auto-fit, minmax(150px, 1fr)); gap:8px; margin-bottom:12px;">
+              <input type="text" id="labResultSampleId" class="form-control" placeholder="Sample ID">
+              <select id="labResultParam" class="form-select">
+                <option value="pH">pH</option>
+                <option value="Moisture">Moisture</option>
+                <option value="Temperature">Temperature</option>
+                <option value="Protein">Protein</option>
+                <option value="Fat">Fat</option>
+                <option value="Sugar">Sugar</option>
+                <option value="Microbial testing">Microbial testing</option>
+                <option value="Adulteration testing">Adulteration testing</option>
+                <option value="Preservative analysis">Preservative analysis</option>
+                <option value="Heavy metal analysis">Heavy metal analysis</option>
+                <option value="Chemical analysis">Chemical analysis</option>
+              </select>
+              <input type="text" id="labResultValue" class="form-control" placeholder="Measured Value" required>
+              <input type="text" id="labResultUnit" class="form-control" placeholder="Unit (pH, %, °C, g/100g)" required>
+              <input type="text" id="labResultMethod" class="form-control" placeholder="Testing Method">
+              <input type="text" id="labResultInstrument" class="form-control" placeholder="Instrument Used">
+              <input type="text" id="labResultRemarks" class="form-control" placeholder="Remarks">
+              <button type="submit" class="btn btn-primary" style="font-size:0.82rem;"><i class="fas fa-save"></i> Submit &amp; Validate</button>
+            </form>
+
+            <div style="overflow-x:auto;">
+              <table style="width:100%; border-collapse:collapse; font-size:0.8rem;">
+                <thead>
+                  <tr style="background:#f1f5f9; text-align:left;">
+                    <th style="padding:6px; border:1px solid #e2e8f0;">Parameter</th>
+                    <th style="padding:6px; border:1px solid #e2e8f0;">Measured</th>
+                    <th style="padding:6px; border:1px solid #e2e8f0;">Method</th>
+                    <th style="padding:6px; border:1px solid #e2e8f0;">Instrument</th>
+                    <th style="padding:6px; border:1px solid #e2e8f0;">Validation Status</th>
+                    <th style="padding:6px; border:1px solid #e2e8f0;">Flags</th>
+                  </tr>
+                </thead>
+                <tbody id="labSampleTestsBody">
+                  <tr><td colspan="6" style="text-align:center; padding:8px; color:#64748b;">Select a sample to view tests.</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <!-- 5. Instrument Status & ESP32 Simulation Mode -->
+          <div style="background:#f8fafc; border:1px solid #e2e8f0; border-radius:8px; padding:14px; margin-bottom:18px;">
+            <h4 style="margin-top:0;"><i class="fas fa-microchip"></i> Instruments, Calibration &amp; ESP32 IoT Telemetry</h4>
+            <div style="overflow-x:auto; margin-bottom:10px;">
+              <table style="width:100%; border-collapse:collapse; font-size:0.8rem;">
+                <thead>
+                  <tr style="background:#f1f5f9; text-align:left;">
+                    <th style="padding:6px; border:1px solid #e2e8f0;">ID</th>
+                    <th style="padding:6px; border:1px solid #e2e8f0;">Instrument</th>
+                    <th style="padding:6px; border:1px solid #e2e8f0;">Parameters</th>
+                    <th style="padding:6px; border:1px solid #e2e8f0;">Calibration</th>
+                    <th style="padding:6px; border:1px solid #e2e8f0;">Update Status</th>
+                  </tr>
+                </thead>
+                <tbody id="labInstrumentsTableBody"></tbody>
+              </table>
+            </div>
+            <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
+              <input type="text" id="labSimSampleId" class="form-control" placeholder="Sample ID (optional)" style="max-width:180px;">
+              <select id="labSimParam" class="form-select" style="max-width:160px;">
+                <option value="Temperature">Temperature (°C)</option>
+                <option value="pH">pH (Liquid Probe)</option>
+              </select>
+              <button type="button" id="simulateEsp32Btn" class="btn btn-outline" style="font-size:0.82rem;"><i class="fas fa-wave-square"></i> Simulate ESP32 Reading (Test Mode)</button>
+            </div>
+            <div id="esp32SimResult" style="display:none; margin-top:8px; padding:8px 12px; background:#fffbeb; border:1px solid #fde68a; border-radius:6px; font-size:0.8rem; color:#92400e;"></div>
+          </div>
+
+          <!-- 5b. ML Advisory & Anomaly Screening (Separate from Official Lab Results) -->
+          <div style="background:#f8fafc; border:1px solid #e2e8f0; border-radius:8px; padding:14px; margin-bottom:18px;">
+            <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:8px;">
+              <h4 style="margin:0;"><i class="fas fa-robot" style="color:#6d28d9;"></i> ML Advisory &amp; Anomaly Screening (Separate from Lab Results)</h4>
+              <span id="labMlStatusBadge" class="badge" style="background:#f3e8ff; color:#6d28d9;">ML Advisory Ready</span>
+            </div>
+            <p style="font-size:0.78rem; color:#64748b; margin:0 0 10px 0;">
+              Runs Random Forest (quality pattern), Linear Regression (risk estimate), and Isolation Forest (anomaly check) on entered readings. Never overwrites actual lab values and is NOT an FSSAI compliance decision.
+            </p>
+            <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
+              <input type="number" step="0.1" id="mlAdvTemp" class="form-control" placeholder="Temp (°C)" style="max-width:120px;">
+              <input type="number" step="0.1" id="mlAdvMoist" class="form-control" placeholder="Moisture (%)" style="max-width:130px;">
+              <input type="number" step="0.01" id="mlAdvPh" class="form-control" placeholder="pH" style="max-width:100px;">
+              <button type="button" id="runLabMlAdvisoryBtn" class="btn btn-outline" style="font-size:0.82rem;"><i class="fas fa-brain"></i> Run ML Advisory Check</button>
+            </div>
+            <div id="labMlAdvisoryResult" style="display:none; margin-top:10px; padding:10px 12px; background:#ffffff; border:1px solid #e2e8f0; border-radius:6px; font-size:0.82rem;"></div>
+          </div>
+
+          <!-- 6. Report Generation & PDF Export -->
+          <div style="display:flex; gap:10px; flex-wrap:wrap; margin-bottom:12px;">
+            <button type="button" id="generateLabReportBtn" class="btn btn-primary"><i class="fas fa-file-medical-alt"></i> Generate Lab Report</button>
+            <button type="button" id="exportLabReportPdfBtn" class="btn btn-outline"><i class="fas fa-file-pdf"></i> Export Lab Report PDF</button>
+          </div>
+          <div id="labReportPreview" style="display:none;"></div>
         </div>
         </div><!-- end lab-mode-extras -->
         <!-- Unified Professional Disclaimer Card -->
@@ -1347,6 +1599,8 @@
   <script src="mlAnalysis.js" defer></script>
   <script src="freshnessScanner.js" defer></script>
   <script src="labelAuditorClient.js" defer></script>
+  <script src="consumerOcr.js" defer></script>
+  <script src="labMode.js" defer></script>
   <script src="script.js" defer></script>
 </body>
 </html>
